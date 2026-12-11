@@ -1,5 +1,10 @@
 package id.nulis
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +27,14 @@ fun Modifier.backdrop(): Modifier {
     val c = MaterialTheme.colorScheme
     val tinted = c.primary.copy(alpha = 0.16f).compositeOver(c.background)
     return background(Brush.linearGradient(listOf(tinted, c.background, tinted)))
+}
+
+/** Isi memudar masuk tiap [key] berganti, tanpa menyusun isi lama dua kali (posisi seret-lepas tetap tunggal). */
+@Composable
+fun Modifier.fadeInOn(key: Any?): Modifier {
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(key) { alpha.snapTo(0f); alpha.animateTo(1f, tween(220)) }
+    return graphicsLayer { this.alpha = alpha.value }
 }
 
 /** Permukaan kaca: tint tipis dan tepi terang di atas. */

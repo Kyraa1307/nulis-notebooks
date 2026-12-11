@@ -183,6 +183,7 @@ fun PaperPreview(type: PageType, paper: PaperColor, spacingMm: Float, pageSize: 
 fun DrawScope.drawTemplate(type: PageType, paper: PaperColor, spacingMm: Float, mm: Float) {
     val step = maxOf(spacingMm * mm, 2f)
     val line = if (paper == PaperColor.DARK) Color(0x66FFFFFF) else Color(0x80546E7A)
+    val dot = if (paper == PaperColor.DARK) Color(0xCCFFFFFF) else Color(0xE6455A64)
     val red = Color(0x99E57373)
     val w = size.width
     val h = size.height
@@ -198,7 +199,7 @@ fun DrawScope.drawTemplate(type: PageType, paper: PaperColor, spacingMm: Float, 
             var y = step
             while (y < h) {
                 var x = step
-                while (x < w) { drawCircle(line, stroke * 1.2f, Offset(x, y)); x += step }
+                while (x < w) { drawCircle(dot, maxOf(0.8f, 0.35f * mm), Offset(x, y)); x += step }
                 y += step
             }
         }
@@ -256,6 +257,65 @@ private fun Category(title: String, content: @Composable () -> Unit) {
     if (open) content()
 }
 
+/** [selected] = indeks cover bawaan terpilih (null kalau cover foto). */
+@Composable
+fun CoverChoices(selected: String?, hasPhoto: Boolean, onCover: (String) -> Unit, onPhoto: () -> Unit) {
+    Choice(hasPhoto, "Cover dari foto sendiri", onPhoto) {
+        Text(if (hasPhoto) "Ganti foto" else "+ Foto sendiri", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+    coverCategories.forEach { (category, indices) ->
+        Category(category) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                indices.forEach { i ->
+                    Choice(selected == "$i", "Cover ${coverName(i)}", { onCover("$i") }) {
+                        BookFrame(Modifier.size(width = 64.dp, height = 88.dp)) { Cover("$i", Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SpacingChoices(spacing: String, onChange: (String) -> Unit) {
+    Text("Jarak garis", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SPACINGS.forEach { (label, value) ->
+            FilterChip(selected = spacing == value, onClick = { onChange(value) }, label = { Text("$label ($value mm)") })
+        }
+        OutlinedTextField(
+            value = spacing,
+            onValueChange = { onChange(it.take(5)) },
+            label = { Text("Jarak (mm)") },
+            singleLine = true,
+            isError = parseSpacing(spacing) == null,
+            supportingText = { Text("Isi angka 3 sampai 20") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.width(160.dp),
+        )
+    }
+}
+
+@Composable
+fun TemplateChoices(type: PageType, paper: PaperColor, spacingMm: Float, pageSize: PageSize, landscape: Boolean, onType: (PageType) -> Unit) {
+    TEMPLATE_CATEGORIES.forEach { (category, types) ->
+        Category(category) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                types.forEach { t ->
+                    Choice(type == t, "Template ${t.label}", { onType(t) }) {
+                        Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(88.dp), Alignment.Center) {
+                                PaperPreview(t, paper, spacingMm, pageSize, landscape, Modifier.wrapAspect(landscape))
+                            }
+                            Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun NewNotebookDialog(
     onDismiss: () -> Unit,
@@ -281,7 +341,7 @@ fun NewNotebookDialog(
     }
 
     val left: @Composable ColumnScope.() -> Unit = {
-        NameField(name) { name = it }
+        NameField(name, "Judul (boleh kosong)") { name = it }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Choice(editingCover, "Pilih cover", { editingCover = true }) {
@@ -307,21 +367,8 @@ fun NewNotebookDialog(
 
     val right: @Composable ColumnScope.() -> Unit = {
         if (editingCover) {
-            Choice(photo != null, "Cover dari foto sendiri", {
+            CoverChoices(cover.takeIf { photo == null }, photo != null, { cover = it; photo = null }) {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }) {
-                Text(if (photo == null) "+ Foto sendiri" else "Ganti foto", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-            }
-            coverCategories.forEach { (category, indices) ->
-                Category(category) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        indices.forEach { i ->
-                            Choice(photo == null && cover == "$i", "Cover ${coverName(i)}", { cover = "$i"; photo = null }) {
-                                BookFrame(Modifier.size(width = 64.dp, height = 88.dp)) { Cover("$i", Modifier.fillMaxSize()) }
-                            }
-                        }
-                    }
-                }
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -345,40 +392,8 @@ fun NewNotebookDialog(
             }
             Text("Warna kertas", style = MaterialTheme.typography.titleSmall)
             PaperPicker(paper) { paper = it }
-            if (type != PageType.PLAIN) {
-                Text("Jarak garis", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SPACINGS.forEach { (label, value) ->
-                        FilterChip(selected = spacing == value, onClick = { spacing = value }, label = { Text("$label ($value mm)") })
-                    }
-                    OutlinedTextField(
-                        value = spacing,
-                        onValueChange = { spacing = it.take(5) },
-                        label = { Text("Jarak (mm)") },
-                        singleLine = true,
-                        isError = mm == null,
-                        supportingText = { Text("Isi angka 3 sampai 20") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.width(160.dp),
-                    )
-                }
-            }
-            TEMPLATE_CATEGORIES.forEach { (category, types) ->
-                Category(category) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        types.forEach { t ->
-                            Choice(type == t, "Template ${t.label}", { type = t }) {
-                                Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(Modifier.size(88.dp), Alignment.Center) {
-                                        PaperPreview(t, paper, mm ?: 7f, pageSize, landscape, Modifier.wrapAspect(landscape))
-                                    }
-                                    Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            if (type != PageType.PLAIN) SpacingChoices(spacing) { spacing = it }
+            TemplateChoices(type, paper, mm ?: 7f, pageSize, landscape) { type = it }
         }
     }
 
@@ -405,7 +420,7 @@ fun NewNotebookDialog(
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TextButton(enabled = !saving, onClick = onDismiss) { Text("Batal") }
                     Button(
-                        enabled = !saving && name.isNotBlank() && mm != null,
+                        enabled = !saving && mm != null,
                         onClick = {
                             saving = true
                             val notebook = Notebook(

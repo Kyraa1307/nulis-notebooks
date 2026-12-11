@@ -1,5 +1,15 @@
 package id.nulis
 
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -331,6 +341,7 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
 
     fun go(to: Section) { section = to; folderId = null; query = null; endSelection() }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
@@ -385,7 +396,7 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
 
                 // Baris aksi: baru, urutkan, pilih; atau aksi pilihan.
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).fadeInOn(selecting),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -441,6 +452,7 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                 val list = notebooks?.let { sort.apply(it) }
                 val folderList = folders?.let { sort.apply(it) }
                 val center = Modifier.fillMaxSize().padding(32.dp)
+                Box(Modifier.fillMaxSize().fadeInOn(section to folderId)) {
                 when {
                     loadFailed -> Message(center, "Daftar gagal dimuat.", "Coba lagi") { loadFailed = false; attempt++ }
                     list == null || folderList == null -> Box(center, Alignment.Center) { CircularProgressIndicator() }
@@ -551,6 +563,7 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                     }
                     }
                 }
+                }
             }
         }
     }
@@ -581,7 +594,8 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                         saveCover(filesDir, context.contentResolver.openInputStream(photo) ?: throw IOException("foto tidak bisa dibuka"))
                     }
                     try {
-                        dao.createNotebook(notebook.copy(cover = cover, folderId = folder))
+                        val title = notebook.name.ifBlank { defaultName(dao.allNotebooks().map { it.name }) }
+                        dao.createNotebook(notebook.copy(name = title, cover = cover, folderId = folder))
                     } catch (e: Exception) {
                         if (photo != null) File(filesDir, cover).delete()
                         throw e
@@ -660,30 +674,44 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
         ) { write("Folder gagal dihapus.") { deleteFolder(dao, filesDir, f.id) } }
     }
 
-    if (settings) {
-        AlertDialog(
-            onDismissRequest = { settings = false },
-            title = { Text("Pengaturan") },
-            text = {
-                Column {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Tema gelap", Modifier.weight(1f))
-                        Switch(checked = dark, onCheckedChange = onDarkChange, modifier = Modifier.semantics { contentDescription = "Tema gelap" })
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    TextButton(onClick = { settings = false; createBackup() }) { Text("Buat cadangan") }
-                    TextButton(onClick = { settings = false; restoreFromBackup() }) { Text("Pulihkan") }
-                    Text(
-                        "Pulihkan menambahkan isi cadangan; catatan yang sudah ada tidak diubah.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { settings = false }) { Text("Tutup") } },
+    // Sidebar pengaturan dari kanan (sisi tombol gir).
+    BackHandler(enabled = settings) { settings = false }
+    AnimatedVisibility(settings, enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            Modifier.fillMaxSize().background(Color(0x66000000))
+                .semantics { contentDescription = "Tutup pengaturan" }
+                .pointerInput(Unit) { detectTapGestures { settings = false } },
         )
+    }
+    AnimatedVisibility(
+        settings, Modifier.align(Alignment.CenterEnd),
+        enter = slideInHorizontally { it }, exit = slideOutHorizontally { it },
+    ) {
+        Surface(
+            Modifier.width(320.dp).fillMaxHeight(),
+            shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                Text("Pengaturan", style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Tema gelap", Modifier.weight(1f))
+                    Switch(checked = dark, onCheckedChange = onDarkChange, modifier = Modifier.semantics { contentDescription = "Tema gelap" })
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                TextButton(onClick = { settings = false; createBackup() }) { Text("Buat cadangan") }
+                TextButton(onClick = { settings = false; restoreFromBackup() }) { Text("Pulihkan") }
+                Text(
+                    "Pulihkan menambahkan isi cadangan; catatan yang sudah ada tidak diubah.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = { settings = false }, Modifier.align(Alignment.End)) { Text("Tutup") }
+            }
+        }
+    }
     }
 }
 

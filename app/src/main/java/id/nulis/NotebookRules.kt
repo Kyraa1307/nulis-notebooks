@@ -58,3 +58,9 @@ private fun deleteCoverPhoto(filesDir: File, cover: String) {
     // Tiap impor menyalin PDF dengan nama acak sendiri, jadi file ini hanya milik satu notebook.
     if (cover.startsWith("covers/") || cover.startsWith(PDF_DIR)) File(filesDir, cover).delete()
 }
+
+private val DEFAULT_NAME = Regex("My Notebook (\\d{1,9})")
+
+/** Judul untuk notebook tanpa judul: satu di atas nomor "My Notebook N" terbesar yang sudah ada. */
+fun defaultName(existing: Collection<String>): String =
+    "My Notebook ${(existing.maxOfOrNull { DEFAULT_NAME.matchEntire(it)?.groupValues?.get(1)?.toInt() ?: 0 } ?: 0) + 1}"

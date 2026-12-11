@@ -1,5 +1,8 @@
 package id.nulis
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,12 +53,14 @@ fun PagePanel(
     onOpen: (Int) -> Unit,
     onBookmark: (PageState) -> Unit,
     onDelete: (Set<Long>) -> Unit,
+    look: (@Composable ColumnScope.() -> Unit)?, // setelan cover/kertas; null = tidak ada yang berlaku
     thumbnail: @Composable (PageState, Modifier) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var bookmarksOnly by rememberSaveable { mutableStateOf(false) }
     var picked by remember { mutableStateOf<Set<Long>?>(null) } // null = bukan mode pilih
     var confirming by remember { mutableStateOf(false) }
+    var styling by rememberSaveable { mutableStateOf(false) }
     val content = pages.count { !it.isCover }
     val shown = pages.withIndex().filter { !bookmarksOnly || it.value.bookmarked }
 
@@ -65,9 +70,17 @@ fun PagePanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton({ picked = if (picked == null) emptySet() else null }) { Text(if (picked == null) "Pilih" else "Batal") }
-            FilterChip(!bookmarksOnly, { bookmarksOnly = false; picked = picked?.let { emptySet() } }, { Text("Miniatur") })
-            FilterChip(bookmarksOnly, { bookmarksOnly = true; picked = picked?.let { emptySet() } }, { Text("Bookmark") })
+            if (!styling || look == null) TextButton({ picked = if (picked == null) emptySet() else null }) { Text(if (picked == null) "Pilih" else "Batal") }
+            FilterChip(!bookmarksOnly && (!styling || look == null), { styling = false; bookmarksOnly = false; picked = picked?.let { emptySet() } }, { Text("Miniatur") })
+            FilterChip(bookmarksOnly && (!styling || look == null), { styling = false; bookmarksOnly = true; picked = picked?.let { emptySet() } }, { Text("Bookmark") })
+            if (look != null) FilterChip(styling, { styling = true; bookmarksOnly = false; picked = null }, { Text("Tampilan") })
+        }
+        if (styling && look != null) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                Arrangement.spacedBy(12.dp), content = look,
+            )
+            return@Column
         }
         picked?.let { ids ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

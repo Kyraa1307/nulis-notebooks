@@ -1,5 +1,6 @@
 package id.nulis
 
+import org.junit.Assert.assertFalse
 import androidx.ink.brush.InputToolType
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
@@ -33,6 +34,20 @@ class NulisDbTest {
         name = name, cover = "0", pageType = PageType.GRID, spacingMm = 7.5f,
         paperColor = PaperColor.YELLOW, updatedAt = updatedAt,
     )
+
+    @Test
+    fun changeCoverDeletesOldPhotoButNeverReplacesPdf() = runBlocking {
+        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val photo = saveCover(dir, "x".byteInputStream())
+        val id = dao.createNotebook(notebook("A").copy(cover = photo))
+        changeCover(dao, dir, id, "2")
+        assertEquals("2", dao.notebook(id)!!.cover)
+        assertFalse(File(dir, photo).exists())
+
+        val pdf = dao.createNotebook(notebook("B").copy(cover = PDF_DIR + "a"))
+        changeCover(dao, dir, pdf, "2")
+        assertEquals(PDF_DIR + "a", dao.notebook(pdf)!!.cover)
+    }
 
     private fun count(table: String) = db.query("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) }
 

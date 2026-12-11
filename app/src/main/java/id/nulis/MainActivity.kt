@@ -1,5 +1,7 @@
 package id.nulis
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.activity.compose.BackHandler
 import android.os.Bundle
 import android.util.Log
@@ -116,6 +118,8 @@ class MainActivity : ComponentActivity() {
                             val active = tabs.active
                             // Disusun sebelum isi tab, jadi penangan back di dalamnya (panel, folder) menang.
                             BackHandler(enabled = active != null) { tabs = tabs.copy(active = null) }
+                            // Selama memudar, layar lama dan baru tersusun bersamaan sebentar.
+                            Crossfade(active, animationSpec = tween(180), label = "layar") { active ->
                             if (active == null) {
                                 holder.SaveableStateProvider("home") {
                                     HomeScreen(
@@ -129,6 +133,7 @@ class MainActivity : ComponentActivity() {
                                 holder.SaveableStateProvider(active) {
                                     Editor(active, Modifier.fillMaxSize(), onMissing = { tabs = tabs.close(active) })
                                 }
+                            }
                             }
                         }
                     }

@@ -1,5 +1,15 @@
 package id.nulis
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.WindowInsets
@@ -211,6 +221,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
     val prefs = remember { context.getSharedPreferences("nulis", Context.MODE_PRIVATE) }
     var tools by remember { mutableStateOf(ToolSettings.decode(prefs.getString("tools", null))) }
     var pickingPaper by remember { mutableStateOf(false) }
+    var pickingColor by remember { mutableStateOf(false) }
     val ink = remember { WetInk() }
     val renderer = remember { CanvasStrokeRenderer.create(grainTextures) }
 
@@ -318,6 +329,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
     }
 
     fun pick(erase: Boolean, lasso: Boolean = false, text: Boolean = false, photo: Boolean = false) {
+        pickingColor = false
         erasing = erase
         lassoing = lasso
         texting = text
@@ -609,6 +621,27 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         return target != null
     }
 
+    var tapStart by remember(notebookId) { mutableStateOf<PointerInputChange?>(null) }
+
+    /** Ketukan jari pada foto di mode lain: langsung masuk mode foto dengan foto itu terpilih. Stylus tetap menulis di atasnya. */
+    fun tapPhoto(c: PointerInputChange, alone: Boolean) {
+        val palm = c.uptimeMillis - ink.lastPen <= PALM_GUARD_MS
+        if (!c.previousPressed) tapStart = c.takeIf { alone && !palm }
+        val start = tapStart?.takeIf { it.id == c.id } ?: return
+        if (!alone || palm || (c.position - start.position).getDistance() > with(density) { 8.dp.toPx() }) {
+            tapStart = null
+        } else if (!c.pressed) {
+            tapStart = null
+            if (c.uptimeMillis - start.uptimeMillis > 300 || pages.isEmpty() || size.width == 0) return
+            val world = view.toWorld(c.position, view.scale(layout, width()))
+            val i = layout.indexAt(world.y, pages.size)
+            val p = pages[i].takeIf { it.strokes != null } ?: return
+            val photo = objectAt(p.objects, layout.toPage(world, i), photos = true) ?: return
+            pick(erase = false, photo = true)
+            chosen = p.id to photo
+        }
+    }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         // Halaman yang sedang dilihat saat foto dipilih.
@@ -799,15 +832,17 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
             Row(Modifier.weight(1f)) {
                 BarButton(NulisIcons.PagePanel, "Panel halaman", { panelOpen = !panelOpen }, selected = panelOpen)
             }
-            if (!panelOpen) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AnimatedVisibility(!panelOpen, enter = fadeIn(), exit = fadeOut()) { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 BarButton(NulisIcons.Edit, "Pena", { pick(erase = false) }, selected = !erasing && !lassoing && !texting && !photoing)
                 BarButton(NulisIcons.Eraser, "Penghapus", { pick(erase = true) }, selected = erasing)
                 BarButton(NulisIcons.Lasso, "Lasso", { pick(erase = false, lasso = true) }, selected = lassoing)
                 BarButton(NulisIcons.Text, "Teks", { pick(erase = false, text = true) }, selected = texting)
                 BarButton(NulisIcons.Photo, "Foto", { pick(erase = false, photo = true); pickPhoto() }, selected = photoing)
-            }
+            } }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                if (!panelOpen) BarButton(NulisIcons.AddPage, "Tambah halaman", ::addPage)
+                AnimatedVisibility(!panelOpen, enter = fadeIn(), exit = fadeOut()) {
+                    BarButton(NulisIcons.AddPage, "Tambah halaman", ::addPage)
+                }
                 Box {
                     var menu by remember { mutableStateOf(false) }
                     BarButton(NulisIcons.MoreVert, "Menu", { menu = true })
@@ -823,27 +858,9 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
 
         // Dibaca di sini juga untuk miniatur.
         val coverPhoto = coverPhoto(notebook)
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            val paper = notebook
-            if (panelOpen && paper != null && pages.isNotEmpty()) {
-                PagePanel(
-                    pages, currentIndex(), Modifier.width(PANEL_WIDTH).fillMaxHeight(),
-                    onOpen = { scrollTo(clamp(view.copy(y = layout.top(it) - layout.gap))) },
-                    onBookmark = ::toggleBookmark,
-                    onDelete = ::deletePages,
-                ) { p, frame ->
-                    val height = p.height ?: layout.height
-                    val small = p.pdfPage?.let { pdfPageBitmap(paper.cover, it, height / layout.width) }
-                    val thumbs = p.objects.filter { it.isPhoto }.associate { it.image to key(it.image) { objectBitmap(it.image, 200) } }
-                    Canvas(frame.aspectRatio(layout.width / height).clipToBounds()) {
-                        val s = this.size.width / layout.width
-                        drawPage(paper, layout.width, height, p, Offset.Zero, s, coverPhoto, small?.asAndroidBitmap())
-                        val strokes = p.strokes ?: return@Canvas
-                        drawIntoCanvas { c -> drawPageObjects(c.nativeCanvas, p.objects, Viewport(), 0f, s, isDark(p), thumbs::get) }
-                        drawIntoCanvas { c -> drawPageStrokes(c.nativeCanvas, renderer, strokes, Viewport(), 0f, s, isDark(p)) }
-                    }
-                }
-            }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Row(Modifier.fillMaxSize()) {
+            if (panelOpen && notebook != null && pages.isNotEmpty()) Spacer(Modifier.width(PANEL_WIDTH))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 Box(
                     Modifier.fillMaxSize().clipToBounds().background(colors.surfaceContainerHighest)
@@ -888,6 +905,8 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                                                 } else if (c.previousPressed || c.uptimeMillis - ink.lastPen > PALM_GUARD_MS) {
                                                     if (touchObject(c)) continue
                                                 }
+                                            } else {
+                                                tapPhoto(c, event.changes.count { it.type == PointerType.Touch } == 1)
                                             }
                                             fingers += c
                                         }
@@ -1075,6 +1094,14 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                         BarButton(NulisIcons.Add, "Perbesar", { zoomBy(1.25f) })
                     }
                 }
+                // Tap di luar panel warna menutupnya; kanvas tidak menerima sentuhan itu.
+                if (pickingColor) {
+                    BackHandler { pickingColor = false }
+                    Box(
+                        Modifier.fillMaxSize().semantics { contentDescription = "Tutup panel warna" }
+                            .pointerInput(Unit) { detectTapGestures { pickingColor = false } },
+                    )
+                }
                 // Saudara kanvas (bukan anaknya): sentuhan di pil tidak sampai ke kanvas.
                 Column(
                     Modifier.align(Alignment.TopCenter).padding(8.dp),
@@ -1084,9 +1111,13 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                         historyVersion // dibaca supaya tombol ikut berubah
                         UndoPill(history.canUndo, history.canRedo, { finishText(); restore(history.undo()) }, { finishText(); restore(history.redo()) })
                     }) {
-                        when {
-                            erasing -> EraserPill(tools, ::setTools)
-                            texting -> {
+                        val mode = when { erasing -> 1; texting -> 2; photoing -> 3; lassoing -> 4; else -> 0 }
+                        AnimatedContent(
+                            mode, contentAlignment = Alignment.TopCenter, label = "pil alat",
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(90)) using SizeTransform(clip = false) },
+                        ) { m -> when (m) {
+                            1 -> EraserPill(tools, ::setTools)
+                            2 -> {
                                 val open = typing
                                 TextPill(
                                     open?.box?.textSize ?: textSize, open?.box?.color ?: textColor, tools.favorites,
@@ -1101,17 +1132,17 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                                     onDelete = open?.let { ::deleteText },
                                 )
                             }
-                            photoing -> PhotoPill(chosen != null, ::pickPhoto) {
+                            3 -> PhotoPill(chosen != null, ::pickPhoto) {
                                 chosen?.let { (page, o) -> replaceObject(page, o, null) }
                                 chosen = null
                             }
-                            lassoing -> SelectionPill(
+                            4 -> SelectionPill(
                                 selection != null, tools.favorites,
                                 onColor = { color -> replaceSelected { it.recolored(color) } },
                                 onDuplicate = ::duplicateSelected, onDelete = ::deleteSelected,
                             )
-                            else -> PenPill(tools, ::setTools)
-                        }
+                            else -> PenPill(tools, ::setTools, pickingColor) { pickingColor = it }
+                        } }
                     }
                     if (saveFailing) {
                         Surface(color = colors.errorContainer, shape = RoundedCornerShape(8.dp)) {
@@ -1120,6 +1151,35 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                     }
                 }
             }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            panelOpen && notebook != null && pages.isNotEmpty(),
+            enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it },
+        ) {
+            val paper = notebook ?: return@AnimatedVisibility
+            val isPdf = paper.cover.startsWith(PDF_DIR)
+            val blank = pages.any { !it.isCover && it.pdfPage == null }
+            // Latar pekat dan pointerInput: saat bergeser keluar, sentuhan tidak tembus ke kanvas.
+            PagePanel(
+                    pages, currentIndex(),
+                    Modifier.width(PANEL_WIDTH).fillMaxHeight().background(colors.surface).pointerInput(Unit) {},
+                    onOpen = { scrollTo(clamp(view.copy(y = layout.top(it) - layout.gap))) },
+                    onBookmark = ::toggleBookmark,
+                    onDelete = ::deletePages,
+                    look = if (isPdf && !blank) null else { { NotebookLook(paper, isPdf, blank) } },
+                ) { p, frame ->
+                    val height = p.height ?: layout.height
+                    val small = p.pdfPage?.let { pdfPageBitmap(paper.cover, it, height / layout.width) }
+                    val thumbs = p.objects.filter { it.isPhoto }.associate { it.image to key(it.image) { objectBitmap(it.image, 200) } }
+                    Canvas(frame.aspectRatio(layout.width / height).clipToBounds()) {
+                        val s = this.size.width / layout.width
+                        drawPage(paper, layout.width, height, p, Offset.Zero, s, coverPhoto, small?.asAndroidBitmap())
+                        val strokes = p.strokes ?: return@Canvas
+                        drawIntoCanvas { c -> drawPageObjects(c.nativeCanvas, p.objects, Viewport(), 0f, s, isDark(p), thumbs::get) }
+                        drawIntoCanvas { c -> drawPageStrokes(c.nativeCanvas, renderer, strokes, Viewport(), 0f, s, isDark(p)) }
+                    }
+                }
+        }
         }
     }
 
@@ -1136,6 +1196,51 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                     toast("Warna kertas gagal diganti.")
                 }
             }
+        }
+    }
+}
+
+/** Cover dan kertas untuk seluruh notebook; goresan tidak disentuh. Layar ikut lewat [NulisDao.watchNotebook]. */
+@Composable
+private fun NotebookLook(n: Notebook, isPdf: Boolean, blank: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val dao = remember { NulisDb.get(context).dao() }
+    val scope = rememberCoroutineScope()
+    fun save(write: suspend () -> Unit) = scope.launch {
+        try {
+            withContext(NonCancellable + Dispatchers.IO) { write() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Nulis", "tampilan notebook gagal diganti", e)
+            Toast.makeText(context, "Gagal diganti.", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) save {
+            val path = saveCover(context.filesDir, context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("foto tidak bisa dibuka"))
+            try {
+                // Foto yang tidak bisa dibaca tidak boleh menggantikan cover lama.
+                ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(context.filesDir, path)))
+                changeCover(dao, context.filesDir, n.id, path)
+            } catch (e: Exception) {
+                File(context.filesDir, path).delete()
+                throw e
+            }
+        }
+    }
+    if (blank) {
+        Text(if (isPdf) "Kertas (halaman tambahan)" else "Kertas", style = MaterialTheme.typography.titleMedium)
+        var spacing by remember(n.id) { mutableStateOf(n.spacingMm.mm()) }
+        fun template(type: PageType, mm: Float) = save { dao.setTemplate(n.id, type, mm, System.currentTimeMillis()) }
+        if (n.pageType != PageType.PLAIN) SpacingChoices(spacing) { text -> spacing = text; parseSpacing(text)?.let { template(n.pageType, it) } }
+        TemplateChoices(n.pageType, n.paperColor, n.spacingMm, n.pageSize, n.landscape) { template(it, n.spacingMm) }
+    }
+    if (!isPdf) {
+        Text("Cover", style = MaterialTheme.typography.titleMedium)
+        val photo = n.cover.startsWith("covers/")
+        CoverChoices(n.cover.takeIf { !photo }, photo, { save { changeCover(dao, context.filesDir, n.id, it) } }) {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
 }

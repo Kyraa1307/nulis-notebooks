@@ -4,7 +4,7 @@
 
 Aplikasi catatan tulisan tangan untuk Android dengan gaya mirip GoodNotes, dibuat untuk pemakaian pribadi. Dirancang untuk tablet **Xiaomi Pad 6S Pro** dengan **Xiaomi Focus Pen**.
 
-- Android 10 ke atas (minSdk 29, targetSdk 36). Versi 0.1.0, masih dikembangkan.
+- Android 10 ke atas (minSdk 29, targetSdk 36). Versi 1.1, masih dikembangkan.
 - Semua data di perangkat. Tanpa akun, server, atau sinkronisasi cloud, dan tidak meminta izin apa pun.
 - Kotlin, Jetpack Compose, androidx.ink 1.1.0-alpha13, Room 2.8.5.
 
@@ -31,11 +31,11 @@ Aplikasi catatan tulisan tangan untuk Android dengan gaya mirip GoodNotes, dibua
 - **Tahan lalu seret** notebook: ke folder untuk memindah; ke notebook lain untuk membuat folder berisi keduanya; di dalam folder, ke `Keluarkan ke Dokumen`. Tahan tanpa menyeret membuka menu.
 - `Pilih` (banyak sekaligus): `Pindahkan`, `Favorit` / `Hapus favorit`, `Buang`, `Selesai`.
 - Setelah membuang ada `Urungkan`. Di Sampah: `Pulihkan` atau `Hapus permanen` (dengan konfirmasi).
-- `Pengaturan` (ikon gir): `Tema gelap`, `Buat cadangan`, `Pulihkan`.
+- `Pengaturan` (ikon gir, panel dari samping): `Tema gelap`, `Buat cadangan`, `Pulihkan`.
 
 ## Notebook baru
 
-- `Judul` (maksimal 60 karakter), `Cover`, dan `Kertas`.
+- `Judul` (boleh kosong, otomatis menjadi `My Notebook 1`, `2`, dan seterusnya; maksimal 60 karakter), `Cover`, dan `Kertas`.
 - 40 cover bawaan (Polos, Simpel, Cerah, Perayaan, Motif) atau `+ Foto sendiri`.
 - Ukuran: A7, A6, A5, A4 (bawaan), A3, Letter, Tabloid; `Tegak` atau `Mendatar`.
 - Warna kertas: Putih, Kuning, Biru, Merah muda, Hijau, Gelap, bisa diganti kemudian. Di kertas gelap, tinta hitam atau abu tua ditampilkan terang (warna tersimpan tidak berubah).
@@ -61,7 +61,7 @@ Notebook yang dibuka menjadi tab dan diingat setelah aplikasi ditutup. Ikon bera
 
 ### Penghapus
 
-`Goresan` (menghapus satu goresan utuh, bawaan) atau `Standar` (hanya bagian yang digosok), dengan 3 ukuran dan slider.
+`Goresan` (menghapus satu goresan utuh, bawaan) atau `Standar` (hanya bagian yang digosok), dengan 3 ukuran dan slider. Ukuran pena, penghapus, dan huruf ditampilkan dalam px.
 
 ### Bentuk otomatis
 
@@ -77,7 +77,7 @@ Alat `Teks`: ketuk halaman lalu **ketik langsung di situ**; ketuk kotak yang ada
 
 ### Foto
 
-Tombol `Foto` membuka pemilih foto Android. Ketuk foto untuk memilih, seret untuk memindah, seret lingkaran di pojok untuk mengubah ukuran (rasio tetap), `Hapus foto` untuk menghapus. Foto disalin ke aplikasi dengan sisi terpanjang maksimal 2048 piksel.
+Tombol `Foto` membuka pemilih foto Android. Ketuk foto untuk memilih, seret untuk memindah, seret lingkaran di pojok untuk mengubah ukuran (rasio tetap), `Hapus foto` untuk menghapus. Di mode lain, ketukan jari pada foto langsung masuk mode foto dengan foto itu terpilih. Foto disalin ke aplikasi dengan sisi terpanjang maksimal 2048 piksel.
 
 Teks dan foto digambar **di bawah** goresan sehingga bisa ditulisi, tidak bergerak saat memakai pena atau penghapus, dan ikut undo, simpan otomatis, ekspor, serta cadangan. Maksimal 100 teks atau foto per halaman.
 
@@ -86,7 +86,7 @@ Teks dan foto digambar **di bawah** goresan sehingga bisa ditulisi, tidak berger
 - Tersusun ke bawah; halaman pertama adalah cover dan bisa ditulisi.
 - Menambah halaman: tarik terus melewati halaman terakhir lalu lepas, atau tombol `Tambah halaman`.
 - Kiri bawah menampilkan nomor halaman (`1 dari 3`) dan zoom 50-500%.
-- `Panel halaman`: `Miniatur` atau `Bookmark`, tandai halaman, ketuk untuk membuka, `Pilih` lalu `Hapus` (permanen; cover tidak bisa dihapus).
+- `Panel halaman`: `Miniatur` atau `Bookmark`, tandai halaman, ketuk untuk membuka, `Pilih` lalu `Hapus` (permanen; cover tidak bisa dihapus). Tab `Tampilan` mengganti cover dan tipe kertas seluruh notebook (notebook PDF tidak punya pilihan cover).
 
 ### Simpan otomatis
 

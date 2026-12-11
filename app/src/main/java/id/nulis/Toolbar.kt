@@ -1,5 +1,20 @@
 package id.nulis
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,13 +36,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,6 +142,45 @@ private fun Dot(selected: Boolean, label: String, onClick: () -> Unit, diameter:
     }
 }
 
+/** Popup dan panel milik toolbar selalu gelap seperti pilnya: kontrol putih tetap terbaca di tema terang. */
+@Composable
+private fun BarTheme(content: @Composable () -> Unit) =
+    MaterialTheme(darkColorScheme(primary = Color.White, onPrimary = Color(0xFF202328)), content = content)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NulisSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, valueRange: ClosedFloatingPointRange<Float> = 0f..1f) {
+    // Slot thumb/track hanya ada di overload SliderState.
+    val state = remember(valueRange.start, valueRange.endInclusive) { SliderState(value, trackRange = valueRange) }
+    state.value = value
+    Slider(
+        state, onValueChange, modifier.heightIn(min = 48.dp),
+        thumb = {
+            Box(Modifier.size(32.dp).shadow(6.dp, CircleShape).background(Color.White, CircleShape), Alignment.Center) {
+                Box(Modifier.size(10.dp).background(Color(0xFF2A2D33), CircleShape))
+            }
+        },
+        track = { state ->
+            val filled = ((state.value - state.trackRange.start) / (state.trackRange.endInclusive - state.trackRange.start)).coerceIn(0f, 1f)
+            Box(
+                Modifier.fillMaxWidth().height(32.dp).drawBehind {
+                    // Track Slider lebih pendek selebar thumb: kapsulnya digambar melebihi, supaya thumb ada di dalam.
+                    val r = size.height / 2
+                    val round = CornerRadius(r)
+                    drawRoundRect(Color.White.copy(alpha = 0.14f), Offset(-r, 0f), Size(size.width + 2 * r, size.height), round)
+                    drawRoundRect(Color.White.copy(alpha = 0.85f), Offset(-r, 0f), Size(size.width * filled + 2 * r, size.height), round)
+                },
+            )
+        },
+    )
+}
+
+@Composable
+private fun SliderLabel(name: String, value: String) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Text(name, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+    Text(value, color = Color.White, style = MaterialTheme.typography.titleMedium)
+}
+
 /** Tiga preset ukuran milik [tool]; ketuk yang sudah terpilih (atau tombol opsi) membuka slider. */
 @Composable
 private fun Sizes(tool: Tool, tools: ToolSettings, onChange: (ToolSettings) -> Unit, optionsButton: Boolean) {
@@ -144,25 +198,26 @@ private fun Sizes(tool: Tool, tools: ToolSettings, onChange: (ToolSettings) -> U
                 )
             }
         }
-        DropdownMenu(open, { open = false }) {
-            Column(Modifier.width(280.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                // "px" = satuan halaman (penghapus: dp layar).
-                val shown = "${setting.size.roundToInt()} px"
-                Text("Ukuran ${tool.label.lowercase()}: $shown")
-                Slider(
-                    value = setting.size,
-                    onValueChange = { v -> onChange(tools.update(tool) { it.withSize(v) }) },
-                    valueRange = tool.minSize..tool.maxSize,
-                    modifier = Modifier.semantics { contentDescription = "Ukuran ${tool.label}" },
-                )
-                if (tool == Tool.PENCIL) {
-                    Text("Kepekatan: ${(tools.pencilOpacity * 100).roundToInt()}%")
-                    Slider(
-                        value = tools.pencilOpacity,
-                        onValueChange = { onChange(tools.copy(pencilOpacity = it)) },
-                        valueRange = MIN_OPACITY..1f,
-                        modifier = Modifier.semantics { contentDescription = "Kepekatan pensil" },
+        BarTheme {
+            DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.width(300.dp).padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    // "px" = satuan halaman (penghapus: dp layar).
+                    SliderLabel("Ukuran ${tool.label.lowercase()}", "${setting.size.roundToInt()} px")
+                    NulisSlider(
+                        value = setting.size,
+                        onValueChange = { v -> onChange(tools.update(tool) { it.withSize(v) }) },
+                        valueRange = tool.minSize..tool.maxSize,
+                        modifier = Modifier.semantics { contentDescription = "Ukuran ${tool.label}" },
                     )
+                    if (tool == Tool.PENCIL) {
+                        SliderLabel("Kepekatan", "${(tools.pencilOpacity * 100).roundToInt()}%")
+                        NulisSlider(
+                            value = tools.pencilOpacity,
+                            onValueChange = { onChange(tools.copy(pencilOpacity = it)) },
+                            valueRange = MIN_OPACITY..1f,
+                            modifier = Modifier.semantics { contentDescription = "Kepekatan pensil" },
+                        )
+                    }
                 }
             }
         }
@@ -176,10 +231,10 @@ private val PEN_ICONS = mapOf(
 )
 
 @Composable
-fun PenPill(tools: ToolSettings, onChange: (ToolSettings) -> Unit, modifier: Modifier = Modifier) {
-    var picking by remember { mutableStateOf(false) }
+fun PenPill(tools: ToolSettings, onChange: (ToolSettings) -> Unit, picking: Boolean, onPicking: (Boolean) -> Unit) {
     val current = tools.of(tools.pen).color
-    Pill(modifier) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Pill {
         PEN_ICONS.forEach { (tool, icon) ->
             BarButton(icon, tool.label, { onChange(tools.copy(pen = tool)) }, selected = tools.pen == tool)
         }
@@ -189,15 +244,16 @@ fun PenPill(tools: ToolSettings, onChange: (ToolSettings) -> Unit, modifier: Mod
         tools.favorites.forEach { c ->
             Dot(c == current, "Warna ${hex(c)}", { onChange(tools.update(tools.pen) { it.copy(color = c) }) }, 24f, Color(c))
         }
-        BarButton(NulisIcons.Add, "Pilih warna lain", { picking = true })
+        BarButton(NulisIcons.Add, "Pilih warna lain", { onPicking(!picking) }, selected = picking)
     }
-    if (picking) {
-        ColorDialog(
+    AnimatedVisibility(picking, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        ColorPanel(
             current, tools.favorites,
             onFavorites = { onChange(tools.copy(favorites = it)) },
-            onPick = { c -> onChange(tools.update(tools.pen) { it.copy(color = c) }); picking = false },
-            onDismiss = { picking = false },
+            onPick = { c -> onChange(tools.update(tools.pen) { it.copy(color = c) }); onPicking(false) },
+            onDismiss = { onPicking(false) },
         )
+    }
     }
 }
 
@@ -235,8 +291,8 @@ fun EraserPill(tools: ToolSettings, onChange: (ToolSettings) -> Unit, modifier: 
                 Icon(NulisIcons.ExpandMore, null, tint = Color.White)
             }
             DropdownMenu(open, { open = false }) {
-                DropdownMenuItem({ Text("Standar (bagian yang digosok)") }, { onChange(tools.copy(wholeStroke = false)); open = false })
-                DropdownMenuItem({ Text("Goresan (satu goresan utuh)") }, { onChange(tools.copy(wholeStroke = true)); open = false })
+                DropdownMenuItem({ Text("Standar") }, { onChange(tools.copy(wholeStroke = false)); open = false })
+                DropdownMenuItem({ Text("Goresan") }, { onChange(tools.copy(wholeStroke = true)); open = false })
             }
         }
         Divider()
@@ -263,10 +319,12 @@ fun TextPill(size: Float, color: Int, colors: List<Int>, onSize: (Float) -> Unit
                 Text("${size.roundToInt()} px", color = Color.White)
             }
             // Tidak mengambil fokus: keyboard dan sesi ketik tetap hidup.
-            DropdownMenu(open, { open = false }, properties = PopupProperties(focusable = false)) {
-                Column(Modifier.width(240.dp).padding(horizontal = 16.dp)) {
-                    Text("Ukuran huruf: ${size.roundToInt()} px")
-                    Slider(size, onSize, valueRange = 25f..200f)
+            BarTheme {
+                DropdownMenu(open, { open = false }, properties = PopupProperties(focusable = false), shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.width(280.dp).padding(horizontal = 18.dp)) {
+                        SliderLabel("Ukuran huruf", "${size.roundToInt()} px")
+                        NulisSlider(size, onSize, Modifier.semantics { contentDescription = "Ukuran huruf" }, 25f..200f)
+                    }
                 }
             }
         }
@@ -281,7 +339,7 @@ fun TextPill(size: Float, color: Int, colors: List<Int>, onSize: (Float) -> Unit
 
 /** Roda warna (rona + kejenuhan), terang-gelap, hex, dan favorit. */
 @Composable
-private fun ColorDialog(
+private fun ColorPanel(
     initial: Int,
     favorites: List<Int>,
     onFavorites: (List<Int>) -> Unit,
@@ -309,15 +367,14 @@ private fun ColorDialog(
         text = hex(c)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton({ onPick(color) }) { Text("Pakai") } },
-        dismissButton = { TextButton(onDismiss) { Text("Batal") } },
-        title = { Text("Warna") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+    BarTheme {
+        Surface(
+            Modifier.padding(top = 6.dp).width(560.dp), shape = RoundedCornerShape(24.dp),
+            color = Color(0xF52A2D33), border = BorderStroke(1.dp, PILL_EDGE), shadowElevation = 6.dp,
+        ) {
+            Row(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
                 Canvas(
-                    Modifier.size(200.dp).semantics { contentDescription = "Roda warna" }.pointerInput(Unit) {
+                    Modifier.size(188.dp).semantics { contentDescription = "Roda warna" }.pointerInput(Unit) {
                         awaitEachGesture {
                             var change = awaitFirstDown()
                             while (change.pressed) {
@@ -342,36 +399,42 @@ private fun ColorDialog(
                     drawCircle(Color.White, 8.dp.toPx(), p, style = Stroke(3.dp.toPx()))
                     drawCircle(Color.Black, 10.dp.toPx(), p, style = Stroke(1.dp.toPx()))
                 }
-                Slider(value, { value = it; fromWheel() }, Modifier.semantics { contentDescription = "Terang warna" })
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).background(Color(color), CircleShape).border(1.dp, Color.Gray, CircleShape))
-                    OutlinedTextField(
-                        text,
-                        { t ->
-                            text = t.take(7)
-                            parseHex(text)?.let { c ->
-                                val h = hsvOf(c)
-                                hue = h[0]; sat = h[1]; value = h[2]
-                                color = c
-                            }
-                        },
-                        Modifier.width(140.dp),
-                        label = { Text("Hex") },
-                        isError = parseHex(text) == null,
-                        singleLine = true,
-                    )
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    favorites.forEach { c -> Dot(c == color, "Favorit ${hex(c)}", { use(c) }, 28f, Color(c)) }
-                }
-                if (color in favorites) {
-                    TextButton({ onFavorites(favorites - color) }) { Text("Hapus dari favorit") }
-                } else {
-                    TextButton({ onFavorites(favorites + color) }, enabled = favorites.size < MAX_FAVORITES) {
-                        Text(if (favorites.size < MAX_FAVORITES) "Simpan ke favorit" else "Favorit penuh ($MAX_FAVORITES)")
+                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                    NulisSlider(value, { value = it; fromWheel() }, Modifier.semantics { contentDescription = "Terang warna" })
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).background(Color(color), CircleShape).border(1.dp, Color.Gray, CircleShape))
+                        OutlinedTextField(
+                            text,
+                            { t ->
+                                text = t.take(7)
+                                parseHex(text)?.let { c ->
+                                    val h = hsvOf(c)
+                                    hue = h[0]; sat = h[1]; value = h[2]
+                                    color = c
+                                }
+                            },
+                            Modifier.width(140.dp),
+                            label = { Text("Hex") },
+                            isError = parseHex(text) == null,
+                            singleLine = true,
+                        )
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        favorites.forEach { c -> Dot(c == color, "Favorit ${hex(c)}", { use(c) }, 28f, Color(c)) }
+                    }
+                    if (color in favorites) {
+                        TextButton({ onFavorites(favorites - color) }) { Text("Hapus dari favorit") }
+                    } else {
+                        TextButton({ onFavorites(favorites + color) }, enabled = favorites.size < MAX_FAVORITES) {
+                            Text(if (favorites.size < MAX_FAVORITES) "Simpan ke favorit" else "Favorit penuh ($MAX_FAVORITES)")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                        TextButton(onDismiss) { Text("Batal") }
+                        TextButton({ onPick(color) }) { Text("Pakai") }
                     }
                 }
             }
-        },
-    )
+        }
+    }
 }

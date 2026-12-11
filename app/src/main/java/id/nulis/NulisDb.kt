@@ -235,6 +235,12 @@ interface NulisDao {
     @Query("UPDATE notebook SET paper_color = :color, updated_at = :now WHERE id = :id")
     suspend fun setPaperColor(id: Long, color: PaperColor, now: Long)
 
+    @Query("UPDATE notebook SET cover = :cover, updated_at = :now WHERE id = :id")
+    suspend fun setCover(id: Long, cover: String, now: Long)
+
+    @Query("UPDATE notebook SET page_type = :type, spacing_mm = :spacingMm, updated_at = :now WHERE id = :id")
+    suspend fun setTemplate(id: Long, type: PageType, spacingMm: Float, now: Long)
+
     /** Halamannya ikut terhapus (cascade). File foto cover urusan pemanggil. */
     @Query("DELETE FROM notebook WHERE id = :id")
     suspend fun delete(id: Long)
@@ -379,6 +385,14 @@ abstract class NulisDb : RoomDatabase() {
                 .build().also { instance = it }
         }
     }
+}
+
+/** Ganti cover; foto lama dihapus setelah baris tersimpan. Cover notebook PDF adalah file PDF-nya: tidak pernah diganti. */
+suspend fun changeCover(dao: NulisDao, filesDir: File, id: Long, cover: String) {
+    val old = dao.notebook(id)?.cover ?: return
+    if (old == cover || old.startsWith(PDF_DIR)) return
+    dao.setCover(id, cover, System.currentTimeMillis())
+    if (old.startsWith("covers/")) File(filesDir, old).delete()
 }
 
 /** Salin foto cover ke [filesDir]/covers; hasilnya disimpan di [Notebook.cover]. */
