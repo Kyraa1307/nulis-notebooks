@@ -85,6 +85,9 @@ data class Page(
     val ratio: Float? = null,
     /** Teks dan foto, format [encodeObjects]; kosong = tidak ada. */
     @ColumnInfo(defaultValue = "X''") val objects: ByteArray = ByteArray(0),
+    /** Tipe kertas dan jarak garis halaman ini saja; null = ikut notebook. Warna selalu ikut notebook. */
+    @ColumnInfo(name = "page_type") val pageType: PageType? = null,
+    @ColumnInfo(name = "spacing_mm") val spacingMm: Float? = null,
 )
 
 /** Halaman tanpa goresannya. */
@@ -94,7 +97,13 @@ data class PageRef(
     val bookmarked: Boolean = false,
     @ColumnInfo(name = "pdf_page") val pdfPage: Int? = null,
     val ratio: Float? = null,
+    @ColumnInfo(name = "page_type") val pageType: PageType? = null,
+    @ColumnInfo(name = "spacing_mm") val spacingMm: Float? = null,
 )
+
+/** [ids] dengan [id] ditaruh di posisi [to] (dipindah kalau sudah ada, disisipkan kalau belum). */
+fun placed(ids: List<Long>, id: Long, to: Int): List<Long> =
+    (ids - id).toMutableList().apply { add(to.coerceIn(0, size), id) }
 
 /** [Page.idx] halaman cover: satu per notebook, tidak ikut [NulisDao.pages]. */
 const val COVER_IDX = -1
@@ -134,7 +143,7 @@ interface NulisDao {
     @Query("SELECT * FROM notebook")
     suspend fun allNotebooks(): List<Notebook>
 
-    @Query("SELECT id, idx, bookmarked, pdf_page, ratio FROM page WHERE notebook_id = :notebookId ORDER BY idx")
+    @Query("SELECT id, idx, bookmarked, pdf_page, ratio, page_type, spacing_mm FROM page WHERE notebook_id = :notebookId ORDER BY idx")
     suspend fun allPages(notebookId: Long): List<PageRef>
 
     @Query("SELECT * FROM notebook WHERE id = :id")
@@ -239,14 +248,43 @@ interface NulisDao {
     suspend fun setCover(id: Long, cover: String, now: Long)
 
     @Query("UPDATE notebook SET page_type = :type, spacing_mm = :spacingMm, updated_at = :now WHERE id = :id")
-    suspend fun setTemplate(id: Long, type: PageType, spacingMm: Float, now: Long)
+    suspend fun updateTemplate(id: Long, type: PageType, spacingMm: Float, now: Long)
+
+    @Query("UPDATE page SET page_type = NULL, spacing_mm = NULL WHERE notebook_id = :notebookId")
+    suspend fun clearPageTemplates(notebookId: Long)
+
+    @Query("UPDATE page SET spacing_mm = NULL WHERE notebook_id = :notebookId")
+    suspend fun clearPageSpacings(notebookId: Long)
+
+    /** Tipe kertas seluruh notebook: pilihan per halaman ikut dihapus. */
+    @Transaction
+    suspend fun setTemplate(id: Long, type: PageType, spacingMm: Float, now: Long) {
+        updateTemplate(id, type, spacingMm, now)
+        clearPageTemplates(id)
+    }
+
+    /** Jarak garis seluruh notebook: jarak per halaman dihapus, tipe per halaman tetap. */
+    @Transaction
+    suspend fun setSpacing(id: Long, spacingMm: Float, now: Long) {
+        updateTemplate(id, notebook(id)?.pageType ?: return, spacingMm, now)
+        clearPageSpacings(id)
+    }
+
+    @Query("UPDATE page SET page_type = :type, spacing_mm = :spacingMm WHERE id = :pageId")
+    suspend fun updatePageTemplate(pageId: Long, type: PageType?, spacingMm: Float?)
+
+    @Transaction
+    suspend fun setPageTemplate(pageId: Long, type: PageType?, spacingMm: Float?, now: Long) {
+        updatePageTemplate(pageId, type, spacingMm)
+        touchByPage(pageId, now)
+    }
 
     /** Halamannya ikut terhapus (cascade). File foto cover urusan pemanggil. */
     @Query("DELETE FROM notebook WHERE id = :id")
     suspend fun delete(id: Long)
 
     /** Halaman isi berurutan, tanpa cover ([coverPage]). */
-    @Query("SELECT id, idx, bookmarked, pdf_page, ratio FROM page WHERE notebook_id = :notebookId AND idx >= 0 ORDER BY idx")
+    @Query("SELECT id, idx, bookmarked, pdf_page, ratio, page_type, spacing_mm FROM page WHERE notebook_id = :notebookId AND idx >= 0 ORDER BY idx")
     suspend fun pages(notebookId: Long): List<PageRef>
 
     @Query("UPDATE page SET bookmarked = :bookmarked WHERE id = :pageId")
@@ -272,6 +310,50 @@ interface NulisDao {
         touch(notebookId, now)
         return true
     }
+
+    /**
+     * [ids] = semua halaman isi dalam urutan baru. Dua fase karena idx unik per notebook:
+     * digeser dulu ke angka negatif di bawah cover, baru diberi 0..n-1.
+     */
+    @Transaction
+    suspend fun setOrder(notebookId: Long, ids: List<Long>) {
+        require(ids.sorted() == pages(notebookId).map { it.id }.sorted())
+        ids.forEachIndexed { i, id -> setIdx(id, COVER_IDX - 1 - i) }
+        ids.forEachIndexed { i, id -> setIdx(id, i) }
+    }
+
+    /** Pindahkan halaman isi ke posisi [to] (mulai 0, cover tidak dihitung). */
+    @Transaction
+    suspend fun movePage(notebookId: Long, pageId: Long, to: Int, now: Long) {
+        val ids = pages(notebookId).map { it.id }
+        if (pageId !in ids) return
+        setOrder(notebookId, placed(ids, pageId, to))
+        touch(notebookId, now)
+    }
+
+    /** Halaman kosong sesudah [afterId]; id cover = jadi halaman isi pertama. */
+    @Transaction
+    suspend fun insertPageAfter(notebookId: Long, afterId: Long, now: Long): Long {
+        val ids = pages(notebookId).map { it.id }
+        val id = addPage(notebookId, now)
+        setOrder(notebookId, placed(ids, id, ids.indexOf(afterId) + 1))
+        return id
+    }
+
+    /** Salinan tepat sesudah aslinya (tanpa bookmark). Pakai lewat [PageStore.saved] supaya autosave masuk dulu. */
+    @Transaction
+    suspend fun duplicatePage(notebookId: Long, pageId: Long, now: Long): Long {
+        val source = pages(notebookId).first { it.id == pageId }
+        val id = insertPageAfter(notebookId, pageId, now)
+        updateStrokes(id, strokes(pageId)!!)
+        updateObjects(id, objects(pageId)!!)
+        setPdf(id, source.pdfPage, source.ratio)
+        updatePageTemplate(id, source.pageType, source.spacingMm)
+        return id
+    }
+
+    @Query("UPDATE page SET pdf_page = :pdfPage, ratio = :ratio WHERE id = :pageId")
+    suspend fun setPdf(pageId: Long, pdfPage: Int?, ratio: Float?)
 
     @Query("SELECT COALESCE(MAX(idx) + 1, 0) FROM page WHERE notebook_id = :notebookId")
     suspend fun nextIdx(notebookId: Long): Int
@@ -370,8 +452,16 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/** v5 -> v6: hanya menambah tipe kertas per halaman; kosong = ikut notebook. Tidak bisa turun versi. */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `page` ADD COLUMN `page_type` TEXT")
+        db.execSQL("ALTER TABLE `page` ADD COLUMN `spacing_mm` REAL")
+    }
+}
+
 // Menaikkan version wajib disertai Migration. Jangan pernah pakai fallbackToDestructiveMigration: catatan hilang.
-@Database(entities = [Notebook::class, Page::class, Folder::class], version = 5, exportSchema = true)
+@Database(entities = [Notebook::class, Page::class, Folder::class], version = 6, exportSchema = true)
 abstract class NulisDb : RoomDatabase() {
     abstract fun dao(): NulisDao
 
@@ -381,7 +471,7 @@ abstract class NulisDb : RoomDatabase() {
 
         fun get(context: Context): NulisDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, NulisDb::class.java, "nulis.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
     }

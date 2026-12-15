@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -19,6 +21,19 @@ android {
         versionCode = 2
         versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Kunci tanda tangan tetap (opsional); tanpa keystore.properties dipakai kunci debug bawaan.
+    val keystoreFile = rootProject.file("keystore.properties")
+    if (keystoreFile.isFile) {
+        val keys = Properties().apply { keystoreFile.inputStream().use(::load) }
+        val nulis = signingConfigs.create("nulis") {
+            storeFile = rootProject.file(keys.getProperty("storeFile"))
+            storePassword = keys.getProperty("storePassword")
+            keyAlias = keys.getProperty("keyAlias")
+            keyPassword = keys.getProperty("keyPassword")
+        }
+        buildTypes.configureEach { signingConfig = nulis }
     }
 
     buildFeatures {

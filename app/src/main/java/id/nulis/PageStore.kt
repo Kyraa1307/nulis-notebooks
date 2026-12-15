@@ -66,6 +66,19 @@ class PageStore(private val dao: NulisDao) {
     @Throws(IOException::class)
     suspend fun loadObjects(pageId: Long): List<PageObject> = saved { dao.objects(pageId)?.let { decodeObjects(it) }.orEmpty() }
 
+    /** Isi [p] dari database. Gagal = ditandai rusak dan tetap tidak bisa ditulisi. */
+    suspend fun fill(p: PageState) {
+        try {
+            p.objects = loadObjects(p.id)
+            p.strokes = load(p.id) ?: throw IOException("halaman ${p.id} tidak ada")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Nulis", "halaman ${p.id} gagal dimuat", e)
+            p.broken = true
+        }
+    }
+
     /** Jalankan [block] sesudah antrean tersimpan, tanpa simpanan baru berjalan bersamaan. IOException = antrean gagal disimpan. */
     suspend fun <T> saved(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock {

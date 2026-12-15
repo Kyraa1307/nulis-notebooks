@@ -31,7 +31,7 @@ Aplikasi catatan tulisan tangan untuk Android dengan gaya mirip GoodNotes, dibua
 - **Tahan lalu seret** notebook: ke folder untuk memindah; ke notebook lain untuk membuat folder berisi keduanya; di dalam folder, ke `Keluarkan ke Dokumen`. Tahan tanpa menyeret membuka menu.
 - `Pilih` (banyak sekaligus): `Pindahkan`, `Favorit` / `Hapus favorit`, `Buang`, `Selesai`.
 - Setelah membuang ada `Urungkan`. Di Sampah: `Pulihkan` atau `Hapus permanen` (dengan konfirmasi).
-- `Pengaturan` (ikon gir, panel dari samping): `Tema gelap`, `Buat cadangan`, `Pulihkan`.
+- `Pengaturan` (ikon gir, panel dari samping): `Tema gelap`, `Buat cadangan`, `Pulihkan`, `Cadangan otomatis`.
 
 ## Notebook baru
 
@@ -71,6 +71,9 @@ Setelah menggambar, **tahan ujung pena diam sekitar 0,5 detik** sebelum diangkat
 
 Lingkari goresan (terpilih bila lebih dari separuhnya di dalam). Seret untuk memindah, ketuk titik warna untuk mengganti warna, `Duplikat`, atau `Hapus pilihan`.
 
+- **Ubah ukuran:** seret lingkaran di pojok kanan bawah bingkai. Skala seragam dari pojok kiri atas, ketebalan garis ikut, hasilnya tidak melewati tepi halaman. Lingkaran tidak muncul kalau pilihan memuat potongan hasil penghapus `Standar`.
+- **Salin-tempel:** `Salin`, pindah ke halaman (atau notebook) tujuan, lalu `Tempel` di alat Lasso. Hasil menempel di halaman yang nomornya sedang tampil, pada posisi yang sama (digeser bila perlu agar muat; sedikit bergeser di halaman asal) dan langsung terpilih.
+
 ### Kotak teks
 
 Alat `Teks`: ketuk halaman lalu **ketik langsung di situ**; ketuk kotak yang ada untuk mengubahnya. Ukuran huruf, warna, dan hapus ada di pil atas dan menjadi bawaan kotak berikutnya. Saat kotak sedang diketik, pegangan di pojok kanan bawah mengatur lebarnya (tinggi mengikuti isi). Seret kotak untuk memindah. Selesai dengan mengetuk di luar, ganti alat, back, atau menutup keyboard; kotak kosong tidak disimpan. Maksimal 5000 karakter per kotak.
@@ -86,7 +89,9 @@ Teks dan foto digambar **di bawah** goresan sehingga bisa ditulisi, tidak berger
 - Tersusun ke bawah; halaman pertama adalah cover dan bisa ditulisi.
 - Menambah halaman: tarik terus melewati halaman terakhir lalu lepas, atau tombol `Tambah halaman`.
 - Kiri bawah menampilkan nomor halaman (`1 dari 3`) dan zoom 50-500%.
-- `Panel halaman`: `Miniatur` atau `Bookmark`, tandai halaman, ketuk untuk membuka, `Pilih` lalu `Hapus` (permanen; cover tidak bisa dihapus). Tab `Tampilan` mengganti cover dan tipe kertas seluruh notebook (notebook PDF tidak punya pilihan cover).
+- `Panel halaman`: `Miniatur` atau `Bookmark`, tandai halaman, ketuk untuk membuka, `Pilih` lalu `Ekspor PDF`, `Bagikan`, atau `Hapus` (permanen; cover tidak bisa dihapus). Tab `Tampilan` mengganti cover dan tipe kertas seluruh notebook (notebook PDF tidak punya pilihan cover).
+- Kelola satu halaman: tahan miniaturnya atau ketuk `⋮`. `Ganti tipe kertas` (tipe dan jarak garis halaman itu saja, warna tetap ikut notebook; `Ikut notebook` mengembalikan; tidak ada untuk halaman berlatar PDF), `Sisipkan halaman sesudahnya`, `Duplikat` (tanpa bookmark), `Pindahkan ke nomor…`. Di cover: `Ganti cover` dan `Sisipkan halaman sesudahnya`.
+- Mengganti tipe kertas di tab `Tampilan` menghapus pilihan per halaman; mengganti jarak garis di sana hanya menghapus jarak per halaman.
 
 ### Simpan otomatis
 
@@ -112,20 +117,27 @@ Tombol Focus Pen dikenali dari nama perangkat "Xiaomi Focus Pen Mouse", jadi tom
 
 **Ekspor** (`Ekspor PDF`): pilih lokasi simpan; seluruh notebook termasuk cover. Tiap halaman berupa gambar (200 DPI), jadi tampil sama seperti di layar tetapi **teksnya tidak bisa diseleksi atau dicari**, termasuk teks asli PDF impor.
 
+**Halaman tertentu:** `Panel halaman` > `Pilih` > `Ekspor PDF` (simpan) atau `Bagikan` (kirim lewat aplikasi lain). Halaman ditulis sesuai urutan notebook; cover boleh dipilih. `Bagikan` menaruh salinan PDF sementara di cache aplikasi (yang lebih lama dari sehari dibuang saat membagikan berikutnya) dan hanya memberi aplikasi tujuan izin baca file itu.
+
 ## Cadangan dan pemulihan
 
 - `Pengaturan` > `Buat cadangan` menghasilkan `Nulis-cadangan-YYYY-MM-DD-HHmm.zip`. Simpan di luar aplikasi (Download, Drive) supaya selamat kalau aplikasi dihapus.
 - Isi: folder, notebook (termasuk di Sampah), halaman, goresan, teks dan foto halaman, bookmark, favorit, foto cover, PDF impor.
 - Tidak ikut: setelan alat, warna favorit, tema, tab terbuka.
 - `Pulihkan` **menambahkan** sebagai data baru; data lama tidak diubah, jadi memulihkan dua kali menghasilkan salinan ganda. Gagal di tengah jalan tidak menyisakan data setengah.
-- File **tidak dienkripsi**, dan cadangan dibuat manual.
+- File **tidak dienkripsi**.
+- `Cadangan otomatis` > `Pilih folder` (pemilih folder Android, tanpa izin penyimpanan; Android 11 ke atas tidak mengizinkan memilih akar penyimpanan atau folder Download itu sendiri, jadi buat subfolder): paling sering sekali per 24 jam, dibuat saat aplikasi ditinggalkan, isinya sama dengan cadangan manual, bernama `Nulis-otomatis-YYYY-MM-DD-HHmm.zip`. Selagi ditulis namanya berakhiran `-proses`; kalau gagal dihapus dan dicoba lagi saat aplikasi ditinggalkan berikutnya.
+- Setelah sukses hanya 7 cadangan otomatis terbaru yang disimpan. File lain di folder itu (termasuk cadangan manual) tidak disentuh. `Matikan` tidak menghapus file yang sudah ada.
+- Panel menampilkan `Terakhir: tanggal` atau `Gagal: pesan`. Android bisa menghentikan aplikasi di latar belakang sebelum cadangan selesai, jadi sesekali periksa tanggalnya.
 - Batas: total 4 GiB, 1 GiB per PDF atau cover, 32 MiB per foto, 64 MiB goresan per halaman, 100.000 halaman. Cadangan dari versi yang lebih baru ditolak.
 
 ## Batasan
 
 - Hanya Android; tanpa sinkronisasi atau kolaborasi.
 - Pencarian hanya judul, belum bisa mencari tulisan tangan.
-- Lasso hanya untuk goresan: tidak bisa diubah ukurannya, diputar, atau dipindah ke halaman lain. Lasso dan penghapus tidak mengenai teks dan foto.
+- Lasso hanya untuk goresan: tidak bisa diputar atau diseret ke halaman lain (pakai `Salin`/`Tempel`). Lasso dan penghapus tidak mengenai teks dan foto.
+- Ubah ukuran lasso hanya untuk goresan utuh, bukan potongan hasil hapus sebagian.
+- Papan klip lasso hanya di dalam aplikasi dan hilang saat aplikasi ditutup sistem.
 - Latar PDF agak lunak pada zoom tinggi.
 - androidx.ink masih alpha dan versinya dikunci.
 - Belum ada rilis di Play Store.
@@ -139,7 +151,20 @@ Butuh JDK 17 dan Android SDK platform 37.1. Gradle 9.4.1 sudah lewat wrapper (AG
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Di Windows pakai `gradlew.bat`. Belum ada tanda tangan rilis: APK yang di-build di komputer lain memakai kunci debug berbeda sehingga perlu uninstall dulu. **Buat cadangan sebelum uninstall.**
+Di Windows pakai `gradlew.bat`. APK dengan kunci tanda tangan berbeda tidak bisa menimpa yang terpasang, jadi perlu uninstall dulu. **Buat cadangan sebelum uninstall.**
+
+### Kunci tetap (opsional)
+
+Tanpa pengaturan, APK ditandatangani kunci debug bawaan komputer, yang berbeda di tiap komputer. Agar tetap sama, buat `keystore.properties` di akar proyek (tidak ikut git):
+
+```
+storeFile=nulis.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+`storeFile` relatif terhadap akar proyek atau path penuh (pakai `/`, bukan `\`). Dipakai untuk build debug dan release. Kalau file ini tidak ada, build berjalan seperti biasa. Simpan salinan keystore dan sandinya di tempat aman. Kalau kunci berbeda dari yang dipakai APK terpasang, pemasangan pertama tetap perlu uninstall.
 
 ### Tes
 
@@ -172,10 +197,10 @@ Lainnya: `app/schemas/` (skema Room), `app/src/test`, `app/src/androidTest`.
 
 ## Format data dan migrasi
 
-- Room (SQLite): tabel `folder`, `notebook`, `page` (`idx` -1 = cover; kolom `strokes`, `bookmarked`, `pdf_page`, `ratio`, `objects`). Foto cover di `filesDir/covers/`, PDF di `filesDir/pdf/`, foto halaman di `filesDir/images/`. Setelan di SharedPreferences `nulis`.
+- Room (SQLite): tabel `folder`, `notebook`, `page` (`idx` -1 = cover; kolom `strokes`, `bookmarked`, `pdf_page`, `ratio`, `objects`, `page_type`, `spacing_mm`). Foto cover di `filesDir/covers/`, PDF di `filesDir/pdf/`, foto halaman di `filesDir/images/`. Setelan di SharedPreferences `nulis`.
 - Satuan halaman 0,1 mm dari pojok kiri atas halaman.
 - Blob goresan: penanda `NULS`, versi 1; versi 2 (menambah geseran dx, dy) hanya ditulis bila potongan hasil hapus sebagian dipindah. Id tekstur `nulis-grain` tidak boleh diganti.
 - Blob objek: penanda `NULO`.
-- Zip cadangan versi 2 (versi 1 masih bisa dipulihkan).
+- Zip cadangan versi 3 (versi 1 dan 2 masih bisa dipulihkan).
 - Skema database versi 5. Migrasi hanya menambah: 1→2 folder, favorit, sampah, ukuran, orientasi, cover; 2→3 bookmark; 3→4 latar PDF; 4→5 teks dan foto. Tidak bisa turun versi.
 - Aturan pengembangan: setiap kenaikan versi wajib punya `Migration`; jangan memakai `fallbackToDestructiveMigration`; nama enum tersimpan sebagai teks, jangan diganti.

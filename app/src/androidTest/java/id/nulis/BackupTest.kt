@@ -87,6 +87,7 @@ class BackupTest {
         )
         val first = dao.pages(a).single()
         dao.setBookmark(first.id, true)
+        dao.setPageTemplate(first.id, PageType.TODO, 8.5f, now = 10)
         dao.updateStrokes(first.id, big) // blob apa adanya: tidak boleh di-decode
         val image = IMAGE_DIR + UUID.randomUUID()
         File(files, "images").mkdirs()
@@ -155,7 +156,7 @@ class BackupTest {
         val parts = entries(good)
         val json = String(parts[0].second)
         fun manifest(from: String, to: String) = zip(listOf("data.json" to json.replace(from, to).toByteArray()) + parts.drop(1))
-        assertTrue(json.contains("\"CORNELL\"") && json.contains("\"version\":2"))
+        assertTrue(json.contains("\"CORNELL\"") && json.contains("\"version\":3"))
 
         val bomb = ByteArray(65 * 1024 * 1024)
         val firstPage = parts[1].first
@@ -166,7 +167,7 @@ class BackupTest {
             "entri hilang" to zip(parts.dropLast(1)),
             "path traversal" to zip(parts + ("../../files/jahat" to byteArrayOf(1))),
             "entri tak dikenal" to zip(parts + ("jahat" to byteArrayOf(1))),
-            "versi baru" to manifest("\"version\":2", "\"version\":3"),
+            "versi baru" to manifest("\"version\":3", "\"version\":4"),
             "enum asing" to manifest("\"CORNELL\"", "\"HOLOGRAM\""),
             "folder tak ada" to manifest("\"folderId\":", "\"folderId\":999"),
             "manifes raksasa" to zip(listOf("data.json" to ByteArray(17 * 1024 * 1024) { ' '.code.toByte() })),
@@ -197,7 +198,7 @@ class BackupTest {
         )
         // Bentuk versi 1: tanpa "images" dan tanpa "objects" per halaman.
         val parts = entries(old.backup())
-        val json = String(parts[0].second).replace("\"version\":2", "\"version\":1")
+        val json = String(parts[0].second).replace("\"version\":3", "\"version\":1")
             .replace("\"images\":[],", "").replace(",\"objects\":false", "")
         assertTrue(!json.contains("images") && !json.contains("objects"))
         val new = App("new")

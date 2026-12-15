@@ -142,6 +142,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        autoBackupIfDue(this)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!isPenButton(event)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) penButtonPresses.tryEmit(Unit)
@@ -200,7 +205,7 @@ private fun TabBar(dao: NulisDao, tabs: Tabs, books: Map<Long, Notebook>, onChan
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem({ Text("Ganti nama") }, { menu = false; renaming = book })
                                 DropdownMenuItem({ Text("Warna kertas") }, { menu = false; recoloring = book })
-                                DropdownMenuItem({ Text("Ekspor PDF") }, { menu = false; exportPdf(book) })
+                                DropdownMenuItem({ Text("Ekspor PDF") }, { menu = false; exportPdf(book, null) })
                                 DropdownMenuItem(
                                     { Text(if (book.favorite) "Hapus dari favorit" else "Jadikan favorit") },
                                     { menu = false; write("Favorit gagal diubah.") { dao.setFavorite(id, !book.favorite) } },

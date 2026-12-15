@@ -5,7 +5,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +59,13 @@ fun PagePanel(
     onOpen: (Int) -> Unit,
     onBookmark: (PageState) -> Unit,
     onDelete: (Set<Long>) -> Unit,
+    onExport: (Set<Long>) -> Unit,
+    onShare: (Set<Long>) -> Unit,
+    onStyle: (PageState) -> Unit,
+    onCover: () -> Unit,
+    onInsert: (PageState) -> Unit,
+    onDuplicate: (PageState) -> Unit,
+    onMove: (PageState, Int) -> Unit, // posisi baru di antara halaman isi, mulai 0
     look: (@Composable ColumnScope.() -> Unit)?, // setelan cover/kertas; null = tidak ada yang berlaku
     thumbnail: @Composable (PageState, Modifier) -> Unit,
 ) {
@@ -61,6 +74,8 @@ fun PagePanel(
     var picked by remember { mutableStateOf<Set<Long>?>(null) } // null = bukan mode pilih
     var confirming by remember { mutableStateOf(false) }
     var styling by rememberSaveable { mutableStateOf(false) }
+    var menuFor by remember { mutableStateOf<Long?>(null) }
+    var moving by remember { mutableStateOf<PageState?>(null) }
     val content = pages.count { !it.isCover }
     val shown = pages.withIndex().filter { !bookmarksOnly || it.value.bookmarked }
 
@@ -83,13 +98,23 @@ fun PagePanel(
             return@Column
         }
         picked?.let { ids ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                val all = ids.size >= content
+            // Cover boleh diekspor tetapi tidak boleh dihapus.
+            val cover = pages.any { it.isCover && it.id in ids }
+            val all = !cover && ids.size >= content
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 Text(
-                    if (all) "Minimal satu halaman harus tersisa" else "${ids.size} dipilih",
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    when {
+                        cover -> "${ids.size} dipilih; cover tidak bisa dihapus"
+                        all -> "Minimal satu halaman harus tersisa"
+                        else -> "${ids.size} dipilih"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                TextButton({ confirming = true }, enabled = ids.isNotEmpty() && !all) { Text("Hapus") }
+                FlowRow {
+                    TextButton({ onExport(ids) }, enabled = ids.isNotEmpty()) { Text("Ekspor PDF") }
+                    TextButton({ onShare(ids) }, enabled = ids.isNotEmpty()) { Text("Bagikan") }
+                    TextButton({ confirming = true }, enabled = ids.isNotEmpty() && !cover && !all) { Text("Hapus") }
+                }
             }
         }
         if (shown.isEmpty()) {
@@ -106,7 +131,7 @@ fun PagePanel(
             items(shown) { (i, p) ->
                 val ids = picked
                 val chosen = ids != null && p.id in ids
-                val selectable = !p.isCover && p.id >= 0
+                val selectable = p.id >= 0
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box {
                         val edge = chosen || i == current
@@ -114,7 +139,12 @@ fun PagePanel(
                             p,
                             Modifier.fillMaxWidth()
                                 .border(if (edge) 3.dp else 1.dp, if (edge) colors.primary else colors.outlineVariant)
-                                .clickable(enabled = ids == null || selectable, onClickLabel = if (ids == null) "Buka halaman" else "Pilih") {
+                                .combinedClickable(
+                                    enabled = ids == null || selectable,
+                                    onClickLabel = if (ids == null) "Buka halaman" else "Pilih",
+                                    onLongClickLabel = "Menu halaman",
+                                    onLongClick = if (ids == null && p.id >= 0) ({ menuFor = p.id }) else null,
+                                ) {
                                     if (ids == null) onOpen(i) else picked = if (chosen) ids - p.id else ids + p.id
                                 }
                                 .semantics {
@@ -123,7 +153,27 @@ fun PagePanel(
                                     if (ids != null) stateDescription = if (chosen) "Dipilih" else "Tidak dipilih"
                                 },
                         )
-                        if (ids == null && selectable) {
+                        if (ids == null && p.id >= 0) {
+                            Box(Modifier.align(Alignment.TopStart)) {
+                                IconButton({ menuFor = p.id }) {
+                                    Icon(
+                                        NulisIcons.MoreVert, "Menu halaman ${i + 1}",
+                                        Modifier.background(Color(0x66000000), CircleShape).padding(4.dp), tint = Color.White,
+                                    )
+                                }
+                                DropdownMenu(menuFor == p.id, { menuFor = null }) {
+                                    @Composable
+                                    fun item(label: String, action: () -> Unit) = DropdownMenuItem({ Text(label) }, { menuFor = null; action() })
+                                    if (p.isCover) item("Ganti cover", onCover) else if (p.pdfPage == null) item("Ganti tipe kertas") { onStyle(p) }
+                                    item("Sisipkan halaman sesudahnya") { onInsert(p) }
+                                    if (!p.isCover) {
+                                        item("Duplikat") { onDuplicate(p) }
+                                        item("Pindahkan ke nomor…") { moving = p }
+                                    }
+                                }
+                            }
+                        }
+                        if (ids == null && !p.isCover && selectable) {
                             IconButton({ onBookmark(p) }, Modifier.align(Alignment.TopEnd)) {
                                 Icon(
                                     if (p.bookmarked) NulisIcons.Bookmark else NulisIcons.BookmarkBorder,
@@ -144,6 +194,25 @@ fun PagePanel(
                 }
             }
         }
+    }
+
+    moving?.let { p ->
+        val first = pages.size - content + 1 // nomor halaman isi pertama (sesudah cover)
+        var text by remember(p.id) { mutableStateOf("") }
+        val number = text.toIntOrNull()?.takeIf { it in first..pages.size }
+        AlertDialog(
+            onDismissRequest = { moving = null },
+            title = { Text("Pindahkan ke nomor") },
+            text = {
+                OutlinedTextField(
+                    text, { text = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Nomor $first sampai ${pages.size}") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            },
+            confirmButton = { TextButton({ moving = null; onMove(p, number!! - first) }, enabled = number != null) { Text("Pindahkan") } },
+            dismissButton = { TextButton({ moving = null }) { Text("Batal") } },
+        )
     }
 
     val ids = picked

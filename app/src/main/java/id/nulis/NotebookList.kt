@@ -14,6 +14,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -336,6 +338,20 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
 
     val exportPdf = rememberPdfExport(dao)
     val (createBackup, restoreFromBackup) = rememberBackup()
+    val prefs = remember { context.getSharedPreferences("nulis", Context.MODE_PRIVATE) }
+    var autoTree by remember { mutableStateOf(prefs.getString(AUTO_TREE, null)) }
+    fun setAutoFolder(tree: Uri?) {
+        try {
+            setAutoBackupFolder(context, tree)
+            autoTree = tree?.toString()
+        } catch (e: SecurityException) {
+            Log.e("Nulis", "folder cadangan ditolak", e)
+            scope.launch { snackbar.showSnackbar("Folder itu tidak bisa dipakai.") }
+        }
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) setAutoFolder(uri)
+    }
 
     fun endSelection() { selecting = false; picked = emptySet(); pickedFolders = emptySet() }
 
@@ -520,7 +536,7 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                                     "Ganti nama" to { renaming = n },
                                     "Warna kertas" to { recoloring = n },
                                     "Pindahkan ke folder" to { moving = listOf(n.id) },
-                                    "Ekspor PDF" to { exportPdf(n) },
+                                    "Ekspor PDF" to { exportPdf(n, null) },
                                     "Buang ke Sampah" to { throwAway(listOf(n.id), emptyList()) },
                                 )
                             }
@@ -708,6 +724,22 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                     "Pulihkan menambahkan isi cadangan; catatan yang sudah ada tidak diubah.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Cadangan otomatis", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (autoTree == null) {
+                        "Mati. Pilih folder untuk mencadangkan sekali sehari saat aplikasi ditinggalkan."
+                    } else {
+                        val at = prefs.getLong(AUTO_AT, 0)
+                        prefs.getString(AUTO_ERROR, null)?.let { "Gagal: $it" }
+                            ?: if (at == 0L) "Belum ada. Dibuat saat aplikasi ditinggalkan." else "Terakhir: ${date(at)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row {
+                    TextButton(onClick = { pickFolder.launch(null) }) { Text("Pilih folder") }
+                    if (autoTree != null) TextButton(onClick = { setAutoFolder(null) }) { Text("Matikan") }
+                }
                 TextButton(onClick = { settings = false }, Modifier.align(Alignment.End)) { Text("Tutup") }
             }
         }

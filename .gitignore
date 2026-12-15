@@ -3,6 +3,7 @@ build/
 local.properties
 *.jks
 *.keystore
+keystore.properties
 .idea/
 .env
 *.iml

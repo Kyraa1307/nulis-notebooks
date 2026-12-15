@@ -267,8 +267,13 @@ fun UndoPill(canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () 
 
 /** Aksi untuk goresan yang dilingkari lasso. */
 @Composable
-fun SelectionPill(selected: Boolean, colors: List<Int>, onColor: (Int) -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit) {
+fun SelectionPill(
+    selected: Boolean, colors: List<Int>, onColor: (Int) -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit,
+    onCopy: () -> Unit, onPaste: (() -> Unit)?, // null = papan klip kosong
+) {
     Pill {
+        if (selected) TextButton(onCopy) { Text("Salin", color = Color.White) }
+        if (onPaste != null) TextButton(onPaste) { Text("Tempel", color = Color.White) }
         if (!selected) {
             Text("Lingkari goresan", Modifier.padding(horizontal = 10.dp, vertical = 12.dp))
         } else {

@@ -43,9 +43,9 @@ class PdfExportTest {
         return PageStroke(Stroke(brush.copyWithColorIntArgb(if (tool == Tool.HIGHLIGHTER) 0x66000000 else Color.BLACK), inputs))
     }
 
-    private suspend fun export(id: Long): File {
+    private suspend fun export(id: Long, only: Set<Long>? = null): File {
         val file = File(root, "hasil.pdf")
-        file.outputStream().use { exportPdf(dao, store, root, id, it) }
+        file.outputStream().use { exportPdf(dao, store, root, id, it, only) }
         return file
     }
 
@@ -106,6 +106,23 @@ class PdfExportTest {
                 pdf.openPage(i).use { assertEquals(w, it.width); assertEquals(h, it.height) }
                 assertTrue(Color.green(pdf.shot(i).getPixel(50, 50)) < 40)
             }
+        }
+    }
+
+    @Test
+    fun onlyChosenPagesAreWrittenWithTheirOwnPaperAndStrokes() = runBlocking<Unit> {
+        val id = dao.createNotebook(Notebook(0, "Pilih", "0", PageType.RULED, 7f, PaperColor.WHITE, 1))
+        val first = dao.pages(id).single().id
+        val second = dao.addPage(id, 2)
+        dao.setPageTemplate(second, PageType.PLAIN, 7f, 3)
+        store.save(first, listOf(line(Tool.PEN, 400f)))
+        store.save(second, listOf(line(Tool.PEN, 1200f)))
+
+        open(export(id, setOf(second))) { pdf ->
+            assertEquals(1, pdf.pageCount)
+            val shot = pdf.shot(0)
+            assertTrue(shot.inkAt(1200f))
+            assertTrue("goresan halaman lain tidak ikut, dan tipe kertas halaman ini (polos) dipakai", !shot.inkAt(400f))
         }
     }
 

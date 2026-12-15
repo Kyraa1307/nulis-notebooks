@@ -46,6 +46,32 @@ class LassoTest {
     }
 
     @Test
+    fun pastedCopiesSurviveSaveLoadAndLeaveTheOriginalsAlone() {
+        val originals = pieces() + line(400f)
+        val before = encodePage(originals)
+        val by = pasteShift(Selection(1, originals.toSet()).frame, 2100f, 2970f, samePage = true)
+        val back = decodePage(encodePage(originals + originals.map { it.moved(by.x, by.y) }))
+        assertEquals(originals.size * 2, back.size)
+        for ((a, b) in originals.zip(back.takeLast(originals.size))) assertMoved(a, b, by.x, by.y)
+        assertArrayEquals(before, encodePage(originals))
+    }
+
+    @Test
+    fun scaledStrokeGrowsFromTheAnchorWithItsThicknessAndSurvivesSaveLoad() {
+        val before = line(400f)
+        val anchor = before.bounds()!!.topLeft
+        val after = decodePage(encodePage(listOf(before.scaledBy(2f, anchor)))).single()
+        assertEquals(before.stroke.brush.size * 2, after.stroke.brush.size, 1e-4f)
+        assertEquals(before.stroke.inputs.size, after.stroke.inputs.size)
+        val a = before.bounds()!!
+        val b = after.bounds()!!
+        assertEquals(a.left, b.left, 2f)
+        assertEquals(a.top, b.top, 2f)
+        assertEquals(a.width * 2, b.width, 3f)
+        assertEquals(a.height * 2, b.height, 3f)
+    }
+
+    @Test
     fun recoloredCutPieceKeepsItsCutShapeAndAlpha() {
         val piece = pieces().first().moved(20f, 0f)
         val red = piece.recolored(0xFFC62828.toInt())

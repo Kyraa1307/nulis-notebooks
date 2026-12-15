@@ -1,5 +1,7 @@
 package id.nulis
 
+import android.content.ClipData
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.HardwareRenderer
@@ -35,7 +37,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -86,7 +90,7 @@ internal fun renderHardware(width: Int, height: Int, draw: (android.graphics.Can
 }
 
 /**
- * Tulis seluruh notebook (cover + halaman) sebagai PDF ke [out]. Satu bitmap halaman di memori pada satu waktu.
+ * Tulis seluruh notebook (cover + halaman), atau hanya halaman [only], sebagai PDF ke [out]. Satu bitmap halaman di memori pada satu waktu.
  * Goresan dibaca lewat [store], jadi yang masih di antrean autosave ikut.
  */
 @Throws(PdfExportException::class, IOException::class)
@@ -96,6 +100,7 @@ suspend fun exportPdf(
     filesDir: File,
     notebookId: Long,
     out: OutputStream,
+    only: Set<Long>? = null,
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ) = withContext(Dispatchers.IO) {
     val notebook = dao.notebook(notebookId) ?: throw PdfExportException("Notebook tidak ditemukan.")
@@ -119,9 +124,13 @@ suspend fun exportPdf(
         throw PdfExportException("Halaman ${i + 1} tidak bisa dibaca, ekspor dibatalkan.", e)
     }
 
+    // Tata letak tetap dari semua halaman (goresan tetangga ikut); yang tidak dipilih hanya tidak ditulis.
+    val chosen = pages.withIndex().filter { only == null || it.value.id in only }
+    if (chosen.isEmpty()) throw PdfExportException("Halaman yang dipilih sudah tidak ada.")
     val pdf = ImagePdfWriter(out)
-    for ((i, page) in pages.withIndex()) {
-        onProgress(i, pages.size)
+    for ((done, entry) in chosen.withIndex()) {
+        val (i, page) = entry
+        onProgress(done, chosen.size)
         loaded.keys.retainAll { it >= i - 1 }
         // Goresan boleh menjulur ke halaman tetangga, sama seperti di layar.
         val near = (maxOf(0, i - 1)..minOf(pages.lastIndex, i + 1)).map { it to strokes(it) }
@@ -171,19 +180,91 @@ suspend fun exportPdf(
     pdf.finish()
 }
 
+private fun pdfName(n: Notebook) = n.name.replace(Regex("[\\\\/:*?\"<>|]"), "-") + ".pdf"
+
+private fun failureMessage(e: Throwable) = when {
+    e is PdfExportException -> e.message!!
+    e.message?.contains("ENOSPC") == true -> "Ekspor gagal: penyimpanan penuh."
+    e is SecurityException -> "Ekspor gagal: tidak boleh menulis ke tempat itu."
+    else -> "Ekspor PDF gagal."
+}
+
+@Composable
+private fun ExportProgress(text: String) = AlertDialog(
+    onDismissRequest = {},
+    text = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            CircularProgressIndicator()
+            Text(text)
+        }
+    },
+    confirmButton = {},
+)
+
+/** "Bagikan": PDF halaman terpilih ditulis ke cache/share/ lalu diserahkan ke aplikasi lain lewat FileProvider. */
+@Composable
+fun rememberPdfShare(dao: NulisDao): (Notebook, Set<Long>) -> Unit {
+    val context = LocalContext.current // konteks Activity, untuk membuka chooser
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<String?>(null) }
+    progress?.let { ExportProgress(it) }
+    return { notebook, only ->
+        progress = "Menyiapkan PDF..."
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val root = File(context.cacheDir, "share")
+                    // Yang baru dibagikan mungkin masih dibaca aplikasi tujuan: hanya yang sudah sehari yang dibuang.
+                    val old = System.currentTimeMillis() - 24 * 60 * 60 * 1000
+                    root.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
+                    val dir = File(root, System.currentTimeMillis().toString())
+                    if (!dir.mkdirs()) throw IOException("folder bagikan tidak bisa dibuat")
+                    File(dir, pdfName(notebook)).also { file ->
+                        try {
+                            file.outputStream().buffered().use {
+                                exportPdf(dao, PageStore.get(context), context.filesDir, notebook.id, it, only) { done, total ->
+                                    progress = "Mengekspor halaman ${done + 1} dari $total..."
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            dir.deleteRecursively()
+                            throw e
+                        }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
+                val send = Intent(Intent.ACTION_SEND).setType("application/pdf")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                send.clipData = ClipData.newRawUri(null, uri) // izin baca sementara ikut lewat chooser
+                context.startActivity(Intent.createChooser(send, null))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) { // termasuk OutOfMemoryError
+                Log.e("Nulis", "PDF gagal dibagikan", e)
+                Toast.makeText(context, failureMessage(e), Toast.LENGTH_LONG).show()
+            } finally {
+                progress = null
+            }
+        }
+    }
+}
+
 /**
- * Menu "Ekspor PDF": panggil hasilnya dengan notebooknya. User memilih tempat simpan lewat pemilih sistem;
- * dialog proses dan pesan hasilnya diurus di sini.
+ * Menu "Ekspor PDF": panggil hasilnya dengan notebook dan halamannya (null = semua). User memilih tempat simpan lewat
+ * pemilih sistem; dialog proses dan pesan hasilnya diurus di sini.
  */
 @Composable
-fun rememberPdfExport(dao: NulisDao): (Notebook) -> Unit {
+fun rememberPdfExport(dao: NulisDao): (Notebook, Set<Long>?) -> Unit {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var target by rememberSaveable { mutableStateOf<Long?>(null) }
     var progress by remember { mutableStateOf<String?>(null) }
+    var pages by rememberSaveable { mutableStateOf<LongArray?>(null) } // null = semua
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
         val id = target
+        val only = pages?.toSet()
         target = null
         if (uri == null || id == null) return@rememberLauncherForActivityResult
         progress = "Menyiapkan PDF..."
@@ -192,7 +273,7 @@ fun rememberPdfExport(dao: NulisDao): (Notebook) -> Unit {
                 try {
                     val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("tujuan tidak bisa dibuka")
                     out.buffered().use {
-                        exportPdf(dao, PageStore.get(context), context.filesDir, id, it) { done, total ->
+                        exportPdf(dao, PageStore.get(context), context.filesDir, id, it, only) { done, total ->
                             progress = "Mengekspor halaman ${done + 1} dari $total..."
                         }
                     }
@@ -204,12 +285,7 @@ fun rememberPdfExport(dao: NulisDao): (Notebook) -> Unit {
                     } catch (cleanup: Exception) {
                         Log.w("Nulis", "file ekspor setengah jadi tidak bisa dihapus", cleanup)
                     }
-                    when {
-                        e is PdfExportException -> e.message!!
-                        e.message?.contains("ENOSPC") == true -> "Ekspor gagal: penyimpanan penuh."
-                        e is SecurityException -> "Ekspor gagal: tidak boleh menulis ke tempat itu."
-                        else -> "Ekspor PDF gagal."
-                    }
+                    failureMessage(e)
                 }
             }
             progress = null
@@ -217,21 +293,11 @@ fun rememberPdfExport(dao: NulisDao): (Notebook) -> Unit {
         }
     }
 
-    progress?.let { text ->
-        AlertDialog(
-            onDismissRequest = {},
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CircularProgressIndicator()
-                    Text(text)
-                }
-            },
-            confirmButton = {},
-        )
-    }
+    progress?.let { ExportProgress(it) }
 
-    return { notebook ->
+    return { notebook, only ->
         target = notebook.id
-        save.launch(notebook.name.replace(Regex("[\\\\/:*?\"<>|]"), "-") + ".pdf")
+        pages = only?.toLongArray()
+        save.launch(pdfName(notebook))
     }
 }

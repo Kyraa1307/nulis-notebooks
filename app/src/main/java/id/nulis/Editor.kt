@@ -64,6 +64,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.height
 import android.content.Context
 import android.util.Log
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -129,7 +134,11 @@ private val PANEL_WIDTH = 200.dp
 private const val SCROLL_MS = 250
 private const val PDF_SETTLE_MS = 150L
 private const val NO_ID = -1L // halaman yang barisnya belum selesai dibuat
-private const val DUPLICATE_SHIFT = 60f // 6 mm
+
+private class Clip(val page: Long, val items: List<PageStroke>)
+
+// shortcut: papan klip lasso hanya di memori (hilang saat aplikasi dimatikan sistem); simpan ke disk kalau perlu bertahan.
+private var clipboard by mutableStateOf<Clip?>(null)
 
 /** Tombol Focus Pen. Activity yang memegang editor meneruskan ke sini; editor yang sedang tampil menanggapinya. */
 val penButtonPresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -169,7 +178,12 @@ class PageState(
     val pdfPage: Int? = null,
     /** Tinggi halaman dalam satuan halaman; null = tinggi kertas biasa. */
     val height: Float? = null,
+    pageType: PageType? = null,
+    spacingMm: Float? = null,
 ) {
+    /** Kertas halaman ini saja; null = ikut notebook. */
+    var pageType by mutableStateOf(pageType)
+    var spacingMm by mutableStateOf(spacingMm)
     var bookmarked by mutableStateOf(bookmarked)
     var strokes by mutableStateOf<List<PageStroke>?>(null)
     var objects by mutableStateOf(emptyList<PageObject>()) // sah hanya kalau [strokes] tidak null
@@ -179,7 +193,10 @@ class PageState(
 /** Halaman notebook berurutan: cover ([coverId] null untuk notebook PDF, yang tanpa cover) lalu [refs]. */
 fun pageStates(coverId: Long?, refs: List<PageRef>, paperWidth: Float): List<PageState> =
     listOfNotNull(coverId?.let { PageState(it, isCover = true) }) + refs.map { r ->
-        PageState(r.id, bookmarked = r.bookmarked, pdfPage = r.pdfPage, height = r.ratio?.let { it * paperWidth })
+        PageState(
+            r.id, bookmarked = r.bookmarked, pdfPage = r.pdfPage, height = r.ratio?.let { it * paperWidth },
+            pageType = r.pageType, spacingMm = r.spacingMm,
+        )
     }
 
 /** Tinta hitam di halaman gelap digambar terang. Latar PDF selalu putih. */
@@ -245,7 +262,11 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
     var lassoPage by remember(notebookId) { mutableStateOf(NO_ID) }
     var grabbed by remember(notebookId) { mutableStateOf<Offset?>(null) }
     var dragged by remember(notebookId) { mutableStateOf(Offset.Zero) }
+    var resizing by remember(notebookId) { mutableStateOf(false) } // [grabbed] memegang pegangan ukuran
+    var grown by remember(notebookId) { mutableFloatStateOf(1f) } // skala pratinjau pilihan
     var panelOpen by rememberSaveable { mutableStateOf(false) }
+    var styled by remember(notebookId) { mutableStateOf<PageState?>(null) } // dialog tipe kertas satu halaman
+    var pickingCover by remember { mutableStateOf(false) }
     BackHandler(enabled = panelOpen) { panelOpen = false }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var adding by remember { mutableStateOf(false) }
@@ -295,17 +316,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
             return@LaunchedEffect onMissing()
         }
         // Halaman dimuat berurutan dari atas; yang gagal tetap null (tidak bisa ditulisi, blob tidak ditimpa).
-        for (p in pages.toList()) {
-            try {
-                p.objects = store.loadObjects(p.id)
-                p.strokes = store.load(p.id) ?: throw java.io.IOException("halaman ${p.id} tidak ada")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("Nulis", "halaman ${p.id} gagal dimuat", e)
-                p.broken = true
-            }
-        }
+        for (p in pages.toList()) store.fill(p)
     }
 
     // Ganti nama/warna kertas/favorit bisa datang dari menu tab. Sebelum pemuatan selesai diabaikan.
@@ -340,6 +351,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         selection = null
         grabbed = null
         dragged = Offset.Zero
+        grown = 1f
         lassoPath = emptyList()
     }
 
@@ -386,6 +398,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
 
     fun restore(step: Map<Long, PageContent>?) {
         selection = null
+        grown = 1f
         chosen = null
         cancelGrab()
         for ((id, content) in step ?: return) pages.find { it.id == id }?.let {
@@ -459,7 +472,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         )
     }
 
-    // shortcut: pilihan tidak bisa pindah halaman, diubah ukuran, atau diputar; tambahkan kalau diminta.
+    // shortcut: pilihan tidak bisa diseret ke halaman lain atau diputar; tambahkan kalau diminta.
     fun duplicateSelected() {
         val sel = selection ?: return
         var by = withinPage(sel, Offset(DUPLICATE_SHIFT, DUPLICATE_SHIFT))
@@ -470,7 +483,42 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         }
     }
 
-    /** Pena dalam mode lasso: di dalam bingkai = geser pilihan, di luar = batal lalu melingkari yang baru. */
+    fun currentIndex() =
+        if (size.width > 0 && pages.isNotEmpty()) layout.indexAt(view.y + size.height / view.scale(layout, width()) / 2, pages.size) else 0
+
+    fun copySelected() {
+        val sel = selection ?: return
+        val list = pages.find { it.id == sel.page }?.strokes ?: return
+        clipboard = Clip(sel.page, list.filter { it in sel.items }) // urutan tumpukan asli
+    }
+
+    /** Tempel ke halaman yang sedang dilihat; hasilnya langsung terpilih. */
+    fun paste() {
+        val clip = clipboard ?: return
+        if (pages.isEmpty() || size.width == 0) return
+        val i = currentIndex()
+        val p = pages[i]
+        val list = p.strokes
+            ?: return toast(if (p.broken) "Halaman ini gagal dimuat, jadi tidak bisa ditulisi." else "Halaman masih dimuat. Coba lagi.")
+        val frame = Selection(p.id, clip.items.toSet()).frame
+        val by = pasteShift(frame, layout.width, layout.height(i), p.id == clip.page)
+        val copies = clip.items.map { it.moved(by.x, by.y) }
+        history.commit()
+        edit(p, list + copies)
+        history.commit()
+        selection = Selection(p.id, copies.toSet())
+    }
+
+    /** Pena di pegangan ukuran: 24dp dari pojok kanan bawah, asal tidak lebih dekat ke tengah (pilihan kecil tetap bisa digeser). */
+    fun onHandle(sel: Selection, world: Offset, s: Float): Boolean {
+        val i = pages.indexOfFirst { it.id == sel.page }
+        if (i < 0 || !sel.resizable) return false
+        val point = layout.toPage(world, i)
+        val corner = (point - sel.frame.bottomRight).getDistance()
+        return corner <= with(density) { 24.dp.toPx() } / s && corner < (point - sel.frame.center).getDistance()
+    }
+
+    /** Pena dalam mode lasso: pegangan pojok = ubah ukuran, di dalam bingkai = geser, di luar = batal lalu melingkari yang baru. */
     fun lasso(c: PointerInputChange) {
         if (pages.isEmpty() || size.width == 0) return
         val s = view.scale(layout, width())
@@ -480,9 +528,11 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
             history.commit()
             val i = layout.indexAt(world.y, pages.size)
             val sel = selection
-            val inside = sel != null && sel.page == pages[i].id && sel.frame.inflate(slop).contains(layout.toPage(world, i))
+            resizing = sel != null && onHandle(sel, world, s)
+            val inside = resizing || sel != null && sel.page == pages[i].id && sel.frame.inflate(slop).contains(layout.toPage(world, i))
             grabbed = if (inside) world else null
             dragged = Offset.Zero
+            grown = 1f
             if (!inside) {
                 selection = null
                 lassoPage = pages[i].id
@@ -493,6 +543,21 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         val from = grabbed
         if (from != null) {
             val sel = selection ?: return
+            if (resizing) {
+                val j = pages.indexOfFirst { it.id == sel.page }
+                if (j < 0) return
+                grown = resizeFactor(sel.frame, world - from, sel.items.minOf { it.stroke.brush.size }, layout.width, layout.height(j))
+                if (!c.pressed) {
+                    val factor = grown
+                    grabbed = null
+                    grown = 1f
+                    val anchor = sel.frame.topLeft
+                    if (kotlin.math.abs(factor - 1f) * maxOf(sel.frame.width, sel.frame.height) > slop) {
+                        replaceSelected { it.scaledBy(factor, anchor) }
+                    }
+                }
+                return
+            }
             dragged = withinPage(sel, world - from)
             if (!c.pressed) {
                 val by = dragged
@@ -511,9 +576,6 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
             lassoPath = emptyList()
         }
     }
-
-    fun currentIndex() =
-        if (size.width > 0 && pages.isNotEmpty()) layout.indexAt(view.y + size.height / view.scale(layout, width()) / 2, pages.size) else 0
 
     /** Tulis perubahan sesi ketik ke halaman, semuanya dalam satu langkah undo. Kotak kosong tidak disimpan. */
     fun type(t: Typing, box: PageObject) {
@@ -642,6 +704,9 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
         }
     }
 
+    val exportPages = rememberPdfExport(dao)
+    val sharePages = rememberPdfShare(dao)
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         // Halaman yang sedang dilihat saat foto dipilih.
@@ -749,6 +814,55 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                 toast("Halaman gagal dihapus.")
             } finally {
                 adding = false
+            }
+        }
+    }
+
+    /** Sisip, duplikat, pindah: [write] mengembalikan id halaman yang lalu ditampilkan. */
+    fun arrange(write: suspend () -> Long) {
+        if (adding) return // halaman baru belum punya id
+        finishText()
+        adding = true
+        scrolling?.cancel()
+        scope.launch {
+            try {
+                // Antrean autosave masuk dulu, supaya salinan berisi tulisan terakhir.
+                val (target, refs) = withContext(NonCancellable) { store.saved { write() to dao.pages(notebookId) } }
+                val known = pages.associateBy { it.id }
+                val next = pages.filter { it.isCover } + refs.map { r ->
+                    known[r.id] ?: pageStates(null, listOf(r), paperLayout.width).single().also { store.fill(it) }
+                }
+                selection = null
+                chosen = null
+                pages.clear()
+                pages.addAll(next)
+                val i = next.indexOfFirst { it.id == target }
+                scrollTo(clamp(view.copy(y = layout.top(i) - layout.gap)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Nulis", "susunan halaman gagal diubah", e)
+                toast("Halaman gagal diubah.")
+            } finally {
+                adding = false
+            }
+        }
+    }
+
+    fun setPageStyle(p: PageState, type: PageType?, mm: Float?) {
+        val old = p.pageType to p.spacingMm
+        p.pageType = type
+        p.spacingMm = mm
+        scope.launch {
+            try {
+                withContext(NonCancellable + Dispatchers.IO) { dao.setPageTemplate(p.id, type, mm, System.currentTimeMillis()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Nulis", "tipe kertas halaman ${p.id} gagal disimpan", e)
+                p.pageType = old.first
+                p.spacingMm = old.second
+                toast("Tipe kertas gagal diganti.")
             }
         }
     }
@@ -961,17 +1075,18 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                             for (i in (first - 1).coerceAtLeast(0)..last) {
                                 val strokes = pages[i].strokes ?: continue
                                 val lifted = selection?.takeIf { it.page == pages[i].id }?.items.orEmpty()
-                                drawPageStrokes(c.nativeCanvas, renderer, strokes, v, layout.top(i), s, isDark(pages[i]), lifted, dragged)
+                                drawPageStrokes(c.nativeCanvas, renderer, strokes, v, layout.top(i), s, isDark(pages[i]), lifted, dragged, grown, selection?.frame?.topLeft ?: Offset.Zero)
                             }
                         }
                         fun screen(p: Offset, i: Int) = Offset((p.x - v.x) * s, (p.y + layout.top(i) - v.y) * s)
                         val dash = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx()))
                         selection?.let { sel ->
                             val i = pages.indexOfFirst { it.id == sel.page }
-                            if (i >= 0) drawRect(
-                                SELECT_BLUE, screen(sel.frame.topLeft + dragged, i), Size(sel.frame.width * s, sel.frame.height * s),
-                                style = LineStyle(2.dp.toPx(), pathEffect = dash),
-                            )
+                            if (i < 0) return@let
+                            val box = Size(sel.frame.width * s * grown, sel.frame.height * s * grown)
+                            val corner = screen(sel.frame.topLeft + dragged, i)
+                            drawRect(SELECT_BLUE, corner, box, style = LineStyle(2.dp.toPx(), pathEffect = dash))
+                            if (sel.resizable) drawCircle(SELECT_BLUE, 9.dp.toPx(), corner + Offset(box.width, box.height))
                         }
                         chosen?.let { (page, o) ->
                             val i = pages.indexOfFirst { it.id == page }
@@ -1140,6 +1255,7 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                                 selection != null, tools.favorites,
                                 onColor = { color -> replaceSelected { it.recolored(color) } },
                                 onDuplicate = ::duplicateSelected, onDelete = ::deleteSelected,
+                                onCopy = ::copySelected, onPaste = if (clipboard == null) null else ::paste,
                             )
                             else -> PenPill(tools, ::setTools, pickingColor) { pickingColor = it }
                         } }
@@ -1166,7 +1282,25 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
                     onOpen = { scrollTo(clamp(view.copy(y = layout.top(it) - layout.gap))) },
                     onBookmark = ::toggleBookmark,
                     onDelete = ::deletePages,
-                    look = if (isPdf && !blank) null else { { NotebookLook(paper, isPdf, blank) } },
+                    onExport = { finishText(); exportPages(paper, it) },
+                    onShare = { finishText(); sharePages(paper, it) },
+                    onStyle = { styled = it },
+                    onCover = { pickingCover = true },
+                    onInsert = { p ->
+                        arrange {
+                            val after = if (p.isCover) dao.coverPage(notebookId)!! else p.id
+                            dao.insertPageAfter(notebookId, after, System.currentTimeMillis())
+                        }
+                    },
+                    onDuplicate = { p -> arrange { dao.duplicatePage(notebookId, p.id, System.currentTimeMillis()) } },
+                    onMove = { p, to -> arrange { dao.movePage(notebookId, p.id, to, System.currentTimeMillis()); p.id } },
+                    look = if (isPdf && !blank) null else {
+                        {
+                            NotebookLook(paper, isPdf, blank) { typeToo ->
+                                pages.forEach { if (typeToo) it.pageType = null; it.spacingMm = null }
+                            }
+                        }
+                    },
                 ) { p, frame ->
                     val height = p.height ?: layout.height
                     val small = p.pdfPage?.let { pdfPageBitmap(paper.cover, it, height / layout.width) }
@@ -1184,6 +1318,18 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
     }
 
     val current = notebook
+    styled?.let { p -> if (current != null) PageStyleDialog(current, p, { styled = null }) { type, mm -> setPageStyle(p, type, mm) } }
+    if (pickingCover && current != null) {
+        AlertDialog(
+            onDismissRequest = { pickingCover = false },
+            confirmButton = { TextButton({ pickingCover = false }) { Text("Selesai") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                    NotebookLook(current, isPdf = false, blank = false)
+                }
+            },
+        )
+    }
     if (pickingPaper && current != null) {
         PaperDialog(current.paperColor, onDismiss = { pickingPaper = false }) { picked ->
             scope.launch {
@@ -1200,9 +1346,33 @@ fun Editor(notebookId: Long, modifier: Modifier = Modifier, onMissing: () -> Uni
     }
 }
 
+/** Tipe kertas dan jarak garis satu halaman; warna ikut notebook. */
+@Composable
+private fun PageStyleDialog(n: Notebook, p: PageState, onDismiss: () -> Unit, onChange: (PageType?, Float?) -> Unit) {
+    val type = p.pageType ?: n.pageType
+    val mm = p.spacingMm ?: n.spacingMm
+    var spacing by remember(p.id) { mutableStateOf(mm.mm()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tipe kertas halaman ini") },
+        confirmButton = { TextButton(onDismiss) { Text("Selesai") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                FilterChip(
+                    p.pageType == null && p.spacingMm == null,
+                    { spacing = n.spacingMm.mm(); onChange(null, null) },
+                    { Text("Ikut notebook") },
+                )
+                if (type != PageType.PLAIN) SpacingChoices(spacing) { text -> spacing = text; parseSpacing(text)?.let { onChange(p.pageType, it) } }
+                TemplateChoices(type, n.paperColor, mm, n.pageSize, n.landscape) { onChange(it, p.spacingMm) }
+            }
+        },
+    )
+}
+
 /** Cover dan kertas untuk seluruh notebook; goresan tidak disentuh. Layar ikut lewat [NulisDao.watchNotebook]. */
 @Composable
-private fun NotebookLook(n: Notebook, isPdf: Boolean, blank: Boolean) {
+private fun NotebookLook(n: Notebook, isPdf: Boolean, blank: Boolean, onPaper: (typeToo: Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val dao = remember { NulisDb.get(context).dao() }
     val scope = rememberCoroutineScope()
@@ -1232,9 +1402,15 @@ private fun NotebookLook(n: Notebook, isPdf: Boolean, blank: Boolean) {
     if (blank) {
         Text(if (isPdf) "Kertas (halaman tambahan)" else "Kertas", style = MaterialTheme.typography.titleMedium)
         var spacing by remember(n.id) { mutableStateOf(n.spacingMm.mm()) }
-        fun template(type: PageType, mm: Float) = save { dao.setTemplate(n.id, type, mm, System.currentTimeMillis()) }
-        if (n.pageType != PageType.PLAIN) SpacingChoices(spacing) { text -> spacing = text; parseSpacing(text)?.let { template(n.pageType, it) } }
-        TemplateChoices(n.pageType, n.paperColor, n.spacingMm, n.pageSize, n.landscape) { template(it, n.spacingMm) }
+        if (n.pageType != PageType.PLAIN) {
+            SpacingChoices(spacing) { text ->
+                spacing = text
+                parseSpacing(text)?.let { save { dao.setSpacing(n.id, it, System.currentTimeMillis()); onPaper(false) } }
+            }
+        }
+        TemplateChoices(n.pageType, n.paperColor, n.spacingMm, n.pageSize, n.landscape) {
+            save { dao.setTemplate(n.id, it, n.spacingMm, System.currentTimeMillis()); onPaper(true) }
+        }
     }
     if (!isPdf) {
         Text("Cover", style = MaterialTheme.typography.titleMedium)
@@ -1272,16 +1448,25 @@ fun drawPageStrokes(
     dark: Boolean = false,
     lifted: Set<PageStroke> = emptySet(), // pilihan lasso yang sedang digeser sejauh [by]
     by: Offset = Offset.Zero,
+    grow: Float = 1f, // ... dan diskalakan terhadap [anchor] (pratinjau ubah ukuran, tanpa membangun ulang goresan)
+    anchor: Offset = Offset.Zero,
 ) {
     val m = android.graphics.Matrix().apply { setTranslate(-v.x, top - v.y); postScale(s, s) }
     canvas.save()
     // Renderer Ink tidak menerapkan matrix-nya (hanya untuk anti-alias): canvas harus di-transform sendiri.
     canvas.concat(m)
+    val grownMatrix = android.graphics.Matrix(m).apply { preScale(grow, grow) } // untuk anti-alias Ink
     for (st in strokes) {
-        val shift = Offset(st.dx, st.dy) + if (st in lifted) by else Offset.Zero
+        val up = st in lifted
+        val shift = Offset(st.dx, st.dy) + if (up) by else Offset.Zero
         canvas.save()
+        if (up && grow != 1f) {
+            canvas.translate(anchor.x, anchor.y)
+            canvas.scale(grow, grow)
+            canvas.translate(-anchor.x, -anchor.y)
+        }
         canvas.translate(shift.x, shift.y)
-        renderer.draw(canvas, st.stroke.onPage(dark), m)
+        renderer.draw(canvas, st.stroke.onPage(dark), if (up) grownMatrix else m)
         canvas.restore()
     }
     canvas.restore()
@@ -1324,7 +1509,7 @@ fun DrawScope.drawPage(
         } else {
             clipRect {
                 drawRect(n.paperColor.color)
-                drawTemplate(n.pageType, n.paperColor, n.spacingMm, s * UNITS_PER_MM)
+                drawTemplate(page.pageType ?: n.pageType, n.paperColor, page.spacingMm ?: n.spacingMm, s * UNITS_PER_MM)
             }
         }
     }

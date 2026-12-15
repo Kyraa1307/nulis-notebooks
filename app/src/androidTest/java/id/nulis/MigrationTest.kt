@@ -78,7 +78,7 @@ class MigrationTest {
             db.version = 3
         }
 
-        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
         try {
             val dao = db.dao()
             assertEquals("Miaw", dao.notebook(1)!!.name)
@@ -108,7 +108,7 @@ class MigrationTest {
             db.version = 2
         }
 
-        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
         try {
             val dao = db.dao()
             assertEquals("Miaw", dao.notebook(1)!!.name)
@@ -137,7 +137,7 @@ class MigrationTest {
             db.version = 4
         }
 
-        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_4_5, MIGRATION_5_6).build()
         try {
             val dao = db.dao()
             assertEquals(listOf(PageRef(4, 0, bookmarked = true)), dao.pages(1))
@@ -147,6 +147,35 @@ class MigrationTest {
             assertEquals(1, dao.saveObjects(4, objects, now = 200))
             assertArrayEquals(objects, dao.objects(4))
             assertArrayEquals(blob, dao.strokes(4))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun v5PagesFollowTheNotebookPaperAndCanBeReordered() = runBlocking {
+        val blob = Random(5).nextBytes(2000)
+        // Skema v5 persis seperti yang diekspor di app/schemas/id.nulis.NulisDb/5.json.
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("CREATE TABLE `notebook` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `cover` TEXT NOT NULL, `page_type` TEXT NOT NULL, `spacing_mm` REAL NOT NULL, `paper_color` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `folder_id` INTEGER, `favorite` INTEGER NOT NULL DEFAULT 0, `deleted_at` INTEGER, `page_size` TEXT NOT NULL DEFAULT 'A4', `landscape` INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(`folder_id`) REFERENCES `folder`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )")
+            db.execSQL("CREATE INDEX `index_notebook_folder_id` ON `notebook` (`folder_id`)")
+            db.execSQL("CREATE TABLE `page` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `notebook_id` INTEGER NOT NULL, `idx` INTEGER NOT NULL, `strokes` BLOB NOT NULL, `bookmarked` INTEGER NOT NULL DEFAULT 0, `pdf_page` INTEGER, `ratio` REAL, `objects` BLOB NOT NULL DEFAULT X'', FOREIGN KEY(`notebook_id`) REFERENCES `notebook`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+            db.execSQL("CREATE UNIQUE INDEX `index_page_notebook_id_idx` ON `page` (`notebook_id`, `idx`)")
+            db.execSQL("CREATE TABLE `folder` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `deleted_at` INTEGER)")
+            db.execSQL("INSERT INTO notebook (id, name, cover, page_type, spacing_mm, paper_color, updated_at) VALUES (1, 'Lama', '2', 'DOT', 5, 'BLUE', 100)")
+            db.execSQL("INSERT INTO page (id, notebook_id, idx, strokes) VALUES (4, 1, 0, ?)", arrayOf(blob))
+            db.execSQL("INSERT INTO page (id, notebook_id, idx, strokes) VALUES (5, 1, 1, ?)", arrayOf(blob))
+            db.version = 5
+        }
+
+        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_5_6).build()
+        try {
+            val dao = db.dao()
+            assertEquals(listOf(PageRef(4, 0), PageRef(5, 1)), dao.pages(1))
+            assertArrayEquals(blob, dao.strokes(4))
+            dao.setPageTemplate(4, PageType.TODO, 8f, now = 200)
+            dao.movePage(1, 4, 1, now = 201)
+            assertEquals(listOf(PageRef(5, 0), PageRef(4, 1, pageType = PageType.TODO, spacingMm = 8f)), dao.pages(1))
         } finally {
             db.close()
         }
@@ -173,7 +202,7 @@ class MigrationTest {
             pages.forEach { (nb, list) -> list.forEach { (id, idx, blob) -> page(id, nb, idx, blob) } }
         }
 
-        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, NulisDb::class.java, file.absolutePath).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
         try {
             val dao = db.dao()
             for (n in notebooks) {

@@ -102,6 +102,61 @@ class NulisDbTest {
         assertEquals(6, dao.notebook(id)!!.updatedAt)
     }
 
+    private suspend fun ids(notebook: Long) = dao.pages(notebook).map { it.id }
+
+    @Test
+    fun movingAndInsertingKeepIndexesDenseAndCoverInPlace() = runBlocking {
+        val nb = dao.createNotebook(notebook("A"))
+        val cover = dao.coverPage(nb)!!
+        val a = ids(nb).single()
+        val b = dao.addPage(nb, now = 2)
+        val c = dao.addPage(nb, now = 3)
+
+        dao.movePage(nb, a, 2, now = 4) // awal -> akhir
+        assertEquals(listOf(b, c, a), ids(nb))
+        dao.movePage(nb, a, 0, now = 5) // akhir -> awal
+        assertEquals(listOf(a, b, c), ids(nb))
+        val middle = dao.insertPageAfter(nb, a, now = 6)
+        val first = dao.insertPageAfter(nb, cover, now = 7)
+
+        assertEquals(listOf(first, a, middle, b, c), ids(nb))
+        assertEquals(listOf(0, 1, 2, 3, 4), dao.pages(nb).map { it.idx })
+        assertEquals(cover, dao.coverPage(nb))
+        assertEquals(7, dao.notebook(nb)!!.updatedAt)
+    }
+
+    @Test
+    fun duplicateCopiesEverythingButTheBookmark() = runBlocking {
+        val nb = dao.createPdfNotebook(notebook("A").copy(cover = PDF_DIR + "a"), listOf(1.5f, 0.5f))
+        val (a, b) = ids(nb)
+        val strokes = Random(8).nextBytes(STROKE_CHUNK + 3)
+        val objects = encodeObjects(listOf(PageObject(1f, 2f, 3f, 4f, text = "a", textSize = 50f)))
+        dao.updateStrokes(a, strokes)
+        dao.updateObjects(a, objects)
+        dao.setPageTemplate(a, PageType.GRID, 6f, now = 2)
+        dao.setBookmark(a, true)
+
+        val copy = dao.duplicatePage(nb, a, now = 3)
+
+        assertEquals(listOf(a, copy, b), ids(nb))
+        assertEquals(PageRef(copy, 1, pdfPage = 0, ratio = 1.5f, pageType = PageType.GRID, spacingMm = 6f), dao.pages(nb)[1])
+        assertArrayEquals(strokes, dao.strokes(copy))
+        assertArrayEquals(objects, dao.objects(copy))
+    }
+
+    @Test
+    fun notebookPaperReplacesPageOverrides() = runBlocking {
+        val nb = dao.createNotebook(notebook("A"))
+        val page = ids(nb).single()
+        dao.setPageTemplate(page, PageType.TODO, 9f, now = 2)
+
+        dao.setSpacing(nb, 6f, now = 3)
+        assertEquals(PageRef(page, 0, pageType = PageType.TODO), dao.pages(nb).single())
+        dao.setTemplate(nb, PageType.DOT, 6f, now = 4)
+        assertEquals(PageRef(page, 0), dao.pages(nb).single())
+        assertEquals(PageType.DOT, dao.notebook(nb)!!.pageType)
+    }
+
     @Test
     fun savedStrokesComeBackByteIdentical() = runBlocking {
         val id = dao.createNotebook(notebook("A"))

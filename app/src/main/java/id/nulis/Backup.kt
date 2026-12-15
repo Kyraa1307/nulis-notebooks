@@ -1,5 +1,7 @@
 package id.nulis
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
@@ -20,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.room.withTransaction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -36,6 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -45,7 +50,7 @@ import java.util.zip.ZipOutputStream
  * "file/<urutan notebook>" = foto cover atau PDF,
  * sejak versi 2: "objects/<urutan notebook>/<idx>" = teks/foto halaman, "image/<urutan di manifes>" = file foto halaman. Nama entri hanya dicocokkan, tidak pernah jadi path tulis.
  */
-private const val VERSION = 2 // 1 = tanpa teks dan foto; tetap bisa dipulihkan
+private const val VERSION = 3 // 1 = tanpa teks dan foto, 2 = tanpa tipe kertas per halaman; keduanya tetap bisa dipulihkan
 private const val MANIFEST = "data.json"
 
 // Berlaku saat membuat dan memulihkan: cadangan yang berhasil dibuat selalu bisa dipulihkan.
@@ -182,6 +187,7 @@ suspend fun restoreBackup(db: NulisDb, filesDir: File, cacheDir: File, open: () 
                         Page(
                             notebookId = id, idx = page.idx, strokes = unpacked.getValue(pageEntry(i, page.idx)).readBytes(),
                             bookmarked = page.bookmarked, pdfPage = page.pdfPage, ratio = page.ratio, objects = objects ?: ByteArray(0),
+                            pageType = page.pageType, spacingMm = page.spacingMm,
                         ),
                     )
                 }
@@ -252,6 +258,7 @@ private fun manifest(
                             pages.map {
                                 JSONObject().put("idx", it.idx).put("bookmarked", it.bookmarked)
                                     .put("pdfPage", it.pdfPage).put("ratio", it.ratio?.toDouble()).put("objects", it.id in withObjects)
+                                    .put("pageType", it.pageType?.name).put("spacingMm", it.spacingMm?.toDouble())
                             },
                         ),
                     )
@@ -305,6 +312,9 @@ private fun parse(bytes: ByteArray): Manifest {
                 notebookId = 0, idx = it.getInt("idx"), strokes = ByteArray(0), bookmarked = it.getBoolean("bookmarked"),
                 pdfPage = it.longOrNull("pdfPage")?.toInt(),
                 ratio = if (it.isNull("ratio")) null else it.getDouble("ratio").toFloat(),
+                // Tidak ada di cadangan lama = ikut notebook.
+                pageType = if (it.isNull("pageType")) null else PageType.valueOf(it.getString("pageType")),
+                spacingMm = if (it.isNull("spacingMm")) null else it.getDouble("spacingMm").toFloat(),
             )
         }
         count += pages.size
@@ -312,12 +322,120 @@ private fun parse(bytes: ByteArray): Manifest {
         require(pages.any { it.idx >= 0 } && pages.map { it.idx }.toSet().size == pages.size)
         for (p in pages) {
             require(p.idx in COVER_IDX..MAX_PAGES)
+            require(p.spacingMm == null || p.spacingMm in 1f..100f)
             require(p.ratio == null || (p.ratio > 0f && p.ratio.isFinite()))
             require(p.pdfPage == null || (p.pdfPage >= 0 && notebook.cover.startsWith(PDF_DIR)))
         }
         notebook to pages
     }
     return Manifest(folders, books, images, withObjects)
+}
+
+const val AUTO_TREE = "autoBackupTree"
+const val AUTO_AT = "autoBackupAt"
+const val AUTO_ERROR = "autoBackupError"
+
+private const val AUTO_PREFIX = "Nulis-otomatis-"
+private const val AUTO_KEEP = 7
+private const val AUTO_INTERVAL = 24 * 60 * 60 * 1000L
+private const val TREE_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+// Hanya pola buatan sendiri (termasuk " (1)" dari penyedia): file yang diganti namanya oleh user tidak dihapus.
+private val AUTO_NAME = Regex("""$AUTO_PREFIX\d{4}-\d{2}-\d{2}-\d{4}(-proses)?( \(\d+\))?\.zip""")
+private val autoRunning = AtomicBoolean()
+
+/** Jam yang dimundurkan ([last] di masa depan) juga dianggap jatuh tempo. */
+fun isBackupDue(now: Long, last: Long) = now - last !in 0 until AUTO_INTERVAL
+
+/** Nama yang boleh dihapus setelah [written] sukses: sisa -proses dan cadangan otomatis di luar $AUTO_KEEP terbaru. */
+fun oldBackups(names: List<String>, written: String): List<String> {
+    val (unfinished, finished) = names.filter { it != written && AUTO_NAME.matches(it) }.partition { "-proses" in it }
+    return unfinished + finished.sortedDescending().drop(AUTO_KEEP - 1)
+}
+
+/** null = matikan. Izin folder lama dilepas; folder baru langsung jatuh tempo. */
+fun setAutoBackupFolder(context: Context, tree: Uri?) {
+    val resolver = context.contentResolver
+    val prefs = context.getSharedPreferences("nulis", Context.MODE_PRIVATE)
+    val old = prefs.getString(AUTO_TREE, null)
+    if (tree != null) resolver.takePersistableUriPermission(tree, TREE_ACCESS)
+    prefs.edit {
+        if (tree == null) remove(AUTO_TREE) else putString(AUTO_TREE, tree.toString())
+        remove(AUTO_AT)
+        remove(AUTO_ERROR)
+    }
+    if (old != null && old != tree?.toString()) {
+        try {
+            resolver.releasePersistableUriPermission(Uri.parse(old), TREE_ACCESS)
+        } catch (e: SecurityException) {
+            Log.w("Nulis", "izin folder cadangan lama sudah hilang", e)
+        }
+    }
+}
+
+/** Dipanggil saat aplikasi ditinggalkan; gagal dicoba lagi pada kesempatan berikutnya. */
+fun autoBackupIfDue(context: Context) {
+    val app = context.applicationContext
+    val prefs = app.getSharedPreferences("nulis", Context.MODE_PRIVATE)
+    val tree = prefs.getString(AUTO_TREE, null) ?: return
+    if (!isBackupDue(System.currentTimeMillis(), prefs.getLong(AUTO_AT, 0))) return
+    if (!autoRunning.compareAndSet(false, true)) return
+    CoroutineScope(Dispatchers.IO).launch(NonCancellable + Dispatchers.IO) {
+        val error = try {
+            writeAutoBackup(app, Uri.parse(tree))
+            null
+        } catch (e: Throwable) {
+            Log.e("Nulis", "cadangan otomatis gagal", e)
+            (e as? BackupException)?.message ?: "Folder tidak bisa dipakai. Pilih folder lagi."
+        }
+        // Folder diganti atau dimatikan selagi berjalan: hasil ini bukan untuk setelan sekarang.
+        if (prefs.getString(AUTO_TREE, null) == tree) {
+            prefs.edit {
+                if (error == null) putLong(AUTO_AT, System.currentTimeMillis()).remove(AUTO_ERROR)
+                else putString(AUTO_ERROR, error)
+            }
+        }
+        autoRunning.set(false)
+    }
+}
+
+private suspend fun writeAutoBackup(context: Context, tree: Uri) {
+    val resolver = context.contentResolver
+    val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    val name = AUTO_PREFIX + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+    var doc = DocumentsContract.createDocument(resolver, folder, "application/zip", "$name-proses.zip")
+        ?: throw IOException("file tidak bisa dibuat")
+    try {
+        val out = resolver.openOutputStream(doc, "wt") ?: throw IOException("tujuan tidak bisa dibuka")
+        out.use { writeBackup(NulisDb.get(context), PageStore.get(context), context.filesDir, it) }
+        doc = DocumentsContract.renameDocument(resolver, doc, "$name.zip") ?: throw IOException("nama tidak bisa diganti")
+    } catch (e: Throwable) {
+        try {
+            DocumentsContract.deleteDocument(resolver, doc)
+        } catch (cleanup: Exception) {
+            Log.w("Nulis", "cadangan setengah jadi tidak bisa dihapus", cleanup)
+        }
+        throw e
+    }
+    // Cadangan sudah jadi: gagal merapikan yang lama tidak boleh dilaporkan sebagai gagal.
+    try {
+        val files = mutableListOf<Pair<String, String>>() // id dokumen, nama
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        resolver.query(children, columns, null, null, null)?.use {
+            while (it.moveToNext()) files += it.getString(0) to it.getString(1).orEmpty()
+        }
+        val id = DocumentsContract.getDocumentId(doc)
+        val written = files.firstOrNull { it.first == id }?.second ?: "$name.zip"
+        val old = oldBackups(files.map { it.second }, written).toSet()
+        for ((document, file) in files) {
+            if (file in old && document != id) {
+                DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, document))
+            }
+        }
+    } catch (e: Exception) {
+        Log.w("Nulis", "cadangan otomatis lama belum dihapus", e)
+    }
 }
 
 /**
