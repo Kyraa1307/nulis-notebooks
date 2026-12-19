@@ -4,7 +4,7 @@
 
 Aplikasi catatan tulisan tangan untuk Android dengan gaya mirip GoodNotes, dibuat untuk pemakaian pribadi. Dirancang untuk tablet **Xiaomi Pad 6S Pro** dengan **Xiaomi Focus Pen**.
 
-- Android 10 ke atas (minSdk 29, targetSdk 36). Versi 1.1, masih dikembangkan.
+- Android 10 ke atas (minSdk 29, targetSdk 36). Versi 1.2, masih dikembangkan.
 - Semua data di perangkat. Tanpa akun, server, atau sinkronisasi cloud, dan tidak meminta izin apa pun.
 - Kotlin, Jetpack Compose, androidx.ink 1.1.0-alpha13, Room 2.8.5.
 
