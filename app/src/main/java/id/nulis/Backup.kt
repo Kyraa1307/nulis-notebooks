@@ -405,10 +405,18 @@ private suspend fun writeAutoBackup(context: Context, tree: Uri) {
     val name = AUTO_PREFIX + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
     var doc = DocumentsContract.createDocument(resolver, folder, "application/zip", "$name-proses.zip")
         ?: throw IOException("file tidak bisa dibuat")
+    // Zip ditulis ke cache dulu: kunci simpanan hanya dipegang selama tulis lokal, bukan selama folder tujuan (cloud/USB) lambat.
+    val temp = File.createTempFile("auto", ".zip", context.cacheDir)
     try {
+        temp.outputStream().use { writeBackup(NulisDb.get(context), PageStore.get(context), context.filesDir, it) }
         val out = resolver.openOutputStream(doc, "wt") ?: throw IOException("tujuan tidak bisa dibuka")
-        out.use { writeBackup(NulisDb.get(context), PageStore.get(context), context.filesDir, it) }
-        doc = DocumentsContract.renameDocument(resolver, doc, "$name.zip") ?: throw IOException("nama tidak bisa diganti")
+        out.use { o -> temp.inputStream().use { it.copyTo(o) } }
+        // Provider tanpa rename: cadangan sudah lengkap, biarkan bernama -proses; yang terbaru selalu dipertahankan oleh perapian berikutnya.
+        try {
+            doc = DocumentsContract.renameDocument(resolver, doc, "$name.zip") ?: doc
+        } catch (e: Exception) {
+            Log.w("Nulis", "cadangan otomatis tidak bisa diganti namanya", e)
+        }
     } catch (e: Throwable) {
         try {
             DocumentsContract.deleteDocument(resolver, doc)
@@ -416,6 +424,8 @@ private suspend fun writeAutoBackup(context: Context, tree: Uri) {
             Log.w("Nulis", "cadangan setengah jadi tidak bisa dihapus", cleanup)
         }
         throw e
+    } finally {
+        temp.delete()
     }
     // Cadangan sudah jadi: gagal merapikan yang lama tidak boleh dilaporkan sebagai gagal.
     try {

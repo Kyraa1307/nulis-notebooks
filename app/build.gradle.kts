@@ -18,20 +18,21 @@ android {
         applicationId = "id.nulis"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Kunci tanda tangan tetap (opsional); tanpa keystore.properties dipakai kunci debug bawaan.
+    // Kunci tanda tangan tetap (opsional); tanpa keystore.properties: build debug pakai kunci debug bawaan, build release tidak ditandatangani.
     val keystoreFile = rootProject.file("keystore.properties")
     if (keystoreFile.isFile) {
         val keys = Properties().apply { keystoreFile.inputStream().use(::load) }
+        fun key(name: String) = keys.getProperty(name) ?: error("keystore.properties: $name kosong")
         val nulis = signingConfigs.create("nulis") {
-            storeFile = rootProject.file(keys.getProperty("storeFile"))
-            storePassword = keys.getProperty("storePassword")
-            keyAlias = keys.getProperty("keyAlias")
-            keyPassword = keys.getProperty("keyPassword")
+            storeFile = rootProject.file(key("storeFile"))
+            storePassword = key("storePassword")
+            keyAlias = key("keyAlias")
+            keyPassword = key("keyPassword")
         }
         buildTypes.configureEach { signingConfig = nulis }
     }

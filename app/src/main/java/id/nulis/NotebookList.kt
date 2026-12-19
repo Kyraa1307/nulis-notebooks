@@ -730,8 +730,9 @@ fun HomeScreen(dao: NulisDao, filesDir: File, dark: Boolean, onDarkChange: (Bool
                     if (autoTree == null) {
                         "Mati. Pilih folder untuk mencadangkan sekali sehari saat aplikasi ditinggalkan."
                     } else {
-                        val at = prefs.getLong(AUTO_AT, 0)
-                        prefs.getString(AUTO_ERROR, null)?.let { "Gagal: $it" }
+                        // Dibaca ulang tiap dialog dibuka: cadangan berjalan di latar dan menulis prefs kapan saja.
+                        val at = remember(settings) { prefs.getLong(AUTO_AT, 0) }
+                        remember(settings) { prefs.getString(AUTO_ERROR, null) }?.let { "Gagal: $it" }
                             ?: if (at == 0L) "Belum ada. Dibuat saat aplikasi ditinggalkan." else "Terakhir: ${date(at)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
